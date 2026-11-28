@@ -22,6 +22,7 @@ import type {
     InputDialog,
     ListAnswer,
     ListDialog,
+    ListDialogBody,
     MatrixAnswer,
     MatrixDialog,
 } from "../../base/bridges/dialogBridge";
@@ -37,6 +38,7 @@ export type {
     InputDialog,
     ListAnswer,
     ListDialog,
+    ListDialogBody,
     MatrixAnswer,
     MatrixDialog,
     ProviderSettingsRow,
@@ -123,6 +125,23 @@ export type SavedFileView = Readonly<{
     provider: string;
 }>;
 
+/**
+ * The MusicBrainz ids the app's identity checks concluded on: the ones a saved file would carry. A release id only
+ * once a release is matched, a recording id only from the track's ISRC.
+ */
+export type MusicBrainzIdsView = Readonly<{
+    recording?: string;
+    release?: string;
+    /** The track of the matched release that is the recording (Picard's "Track MBID"). */
+    releaseTrack?: string;
+    releaseGroup?: string;
+    artist?: string;
+    albumArtists?: readonly string[];
+}>;
+
+/** What a discovery service found for a track: its own page about it, and its own id of it. */
+export type DiscoveryView = Readonly<{ url?: string; id?: string }>;
+
 /** A track as an extension reads it: a frozen copy, never the live task. */
 export type TrackView = Readonly<{
     id: string;
@@ -153,6 +172,14 @@ export type TrackView = Readonly<{
     /** The user's own overrides (what they typed over the sources). */
     overrides: Readonly<Record<string, unknown>>;
     sources: readonly SourceView[];
+    /** Absent until the MusicBrainz checks have concluded, or when the sources have changed since. */
+    musicBrainz?: MusicBrainzIdsView;
+    /**
+     * What each discovery service found, by its registry key. Weaker evidence than `musicBrainz`: a service may have
+     * found its entry by a search on the names ("musicBrainz": `id` is a recording id, from the ISRC or else the
+     * first result of such a search).
+     */
+    discoveries: Readonly<Record<string, DiscoveryView>>;
     downloads: readonly DownloadView[];
     savedFile?: SavedFileView;
     /** Saved stems, by kind ("vocals"): their paths. */
@@ -353,6 +380,25 @@ export type AudioFileInfo = Readonly<{
     durationMs?: number;
 }>;
 
+/** An audio file as `files.listAudio` finds it: nothing of it is read. */
+export type AudioFileEntry = Readonly<{
+    path: string;
+    sizeBytes: number;
+    /** Milliseconds since the epoch: with the size, tells whether the file changed since it was last read. */
+    modifiedAt: number;
+}>;
+
+export type ListAudioOptions = {
+    /** Default: flac, mp3, m4a, ogg, opus, wav, aiff, aif, wma, alac. */
+    extensions?: string[];
+    signal?: AbortSignal;
+};
+
+export type ReadTagsOptions = {
+    /** Read the duration with ffprobe (starts a program per file). Default true. */
+    probeDuration?: boolean;
+};
+
 export type ScanOptions = {
     /** Default: flac, mp3, m4a, ogg, opus, wav, aiff, aif, wma, alac. */
     extensions?: string[];
@@ -465,7 +511,12 @@ export interface GoblinApi {
 
     readonly files: {
         /** The tags of an audio file, read with the app's own readers. */
-        readTags(path: string): Promise<AudioFileInfo>;
+        readTags(path: string, options?: ReadTagsOptions): Promise<AudioFileInfo>;
+        /**
+         * Every audio file under a folder (recursively) without reading any: for an index of your own, read again only
+         * where the size or the date changed.
+         */
+        listAudio(folder: string, options?: ListAudioOptions): Promise<AudioFileEntry[]>;
         /** Every audio file under a folder (recursively), with its tags. */
         scanAudio(folder: string, options?: ScanOptions): Promise<AudioFileInfo[]>;
     };

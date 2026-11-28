@@ -11,6 +11,7 @@ import type {
     InputDialog,
     ListAnswer,
     ListDialog,
+    ListDialogBody,
     MatrixAnswer,
     MatrixDialog,
 } from "../../base/bridges/dialogBridge";
@@ -25,6 +26,7 @@ export type {
     InputDialog,
     ListAnswer,
     ListDialog,
+    ListDialogBody,
     MatrixAnswer,
     MatrixDialog,
     ProviderSettingsRow,
@@ -75,6 +77,15 @@ export type DownloadView = Readonly<{
     sizeBytes?: number;
 }>;
 export type SavedFileView = Readonly<{ path: string; format: string; savedAt: string; provider: string }>;
+export type MusicBrainzIdsView = Readonly<{
+    recording?: string;
+    release?: string;
+    releaseTrack?: string;
+    releaseGroup?: string;
+    artist?: string;
+    albumArtists?: readonly string[];
+}>;
+export type DiscoveryView = Readonly<{ url?: string; id?: string }>;
 export type TrackView = Readonly<{
     id: string;
     kind: "track";
@@ -95,6 +106,8 @@ export type TrackView = Readonly<{
     fields: Readonly<Record<string, string>>;
     overrides: Readonly<Record<string, unknown>>;
     sources: readonly SourceView[];
+    musicBrainz?: MusicBrainzIdsView;
+    discoveries: Readonly<Record<string, DiscoveryView>>;
     downloads: readonly DownloadView[];
     savedFile?: SavedFileView;
     stems: Readonly<Record<string, string>>;
@@ -218,6 +231,9 @@ export type AudioFileInfo = Readonly<{
     isrc?: string;
     durationMs?: number;
 }>;
+export type AudioFileEntry = Readonly<{ path: string; sizeBytes: number; modifiedAt: number }>;
+export type ListAudioOptions = { extensions?: string[]; signal?: AbortSignal };
+export type ReadTagsOptions = { probeDuration?: boolean };
 export type ScanOptions = {
     extensions?: string[];
     readTags?: boolean;
@@ -283,7 +299,8 @@ export interface GoblinApi {
     spawn(command: string, args?: string[], options?: SpawnOptions): Promise<SpawnResult>;
     fetch(url: string | URL, init?: RequestInit & { timeoutMs?: number }): Promise<Response>;
     readonly files: {
-        readTags(path: string): Promise<AudioFileInfo>;
+        readTags(path: string, options?: ReadTagsOptions): Promise<AudioFileInfo>;
+        listAudio(folder: string, options?: ListAudioOptions): Promise<AudioFileEntry[]>;
         scanAudio(folder: string, options?: ScanOptions): Promise<AudioFileInfo[]>;
     };
     readonly clipboard: { read(): Promise<string>; write(text: string): Promise<void> };

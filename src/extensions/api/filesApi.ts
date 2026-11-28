@@ -3,7 +3,7 @@ import path from "path";
 import { Semaphore } from "#utils/semaphore";
 import { probeAudio } from "#utils/probeAudio";
 import { readTags } from "#flows/musicDownloadFlow/utils/readFileInfo";
-import { type AudioFileInfo, type ScanOptions } from "./types";
+import { type AudioFileEntry, type AudioFileInfo, type ListAudioOptions, type ScanOptions } from "./types";
 
 export const DEFAULT_AUDIO_EXTENSIONS = ["flac", "mp3", "m4a", "ogg", "opus", "wav", "aiff", "aif", "wma", "alac"];
 
@@ -48,8 +48,12 @@ export async function readAudioFile(
     });
 }
 
-/** Every audio file under `folder`, recursively (hidden folders skipped), read 8 at a time. */
-export async function scanAudioFolder(folder: string, options: ScanOptions = {}): Promise<AudioFileInfo[]> {
+function stopped(): DOMException {
+    return new DOMException("The scan was stopped", "AbortError");
+}
+
+/** The paths of the audio files under `folder`, recursively (hidden folders skipped), sorted. */
+async function walkAudio(folder: string, options: ListAudioOptions): Promise<string[]> {
     const wanted = new Set(
         (options.extensions ?? DEFAULT_AUDIO_EXTENSIONS).map((e) => e.replace(/^\./, "").toLowerCase())
     );
@@ -70,7 +74,33 @@ export async function scanAudioFolder(folder: string, options: ScanOptions = {})
         }
     };
     await walk(folder);
-    files.sort();
+    return files.sort();
+}
+
+/** `goblin.files.listAudio`: the audio files with their size and date, none of them opened. */
+export async function listAudioFiles(folder: string, options: ListAudioOptions = {}): Promise<AudioFileEntry[]> {
+    const files = await walkAudio(folder, options);
+    const limiter = new Semaphore(32);
+    const entries = await Promise.all(
+        files.map((file) =>
+            limiter.run(async () => {
+                if (options.signal?.aborted) return undefined;
+                try {
+                    const stat = await fs.stat(file);
+                    return Object.freeze({ path: file, sizeBytes: stat.size, modifiedAt: Math.round(stat.mtimeMs) });
+                } catch {
+                    return undefined; // gone since it was listed
+                }
+            })
+        )
+    );
+    if (options.signal?.aborted) throw stopped();
+    return entries.filter((e): e is AudioFileEntry => e !== undefined);
+}
+
+/** Every audio file under `folder`, recursively (hidden folders skipped), read 8 at a time. */
+export async function scanAudioFolder(folder: string, options: ScanOptions = {}): Promise<AudioFileInfo[]> {
+    const files = await walkAudio(folder, options);
     const limiter = new Semaphore(8);
     let done = 0;
     options.onProgress?.(0, files.length);
@@ -92,6 +122,6 @@ export async function scanAudioFolder(folder: string, options: ScanOptions = {})
             })
         )
     );
-    if (options.signal?.aborted) throw new DOMException("The scan was stopped", "AbortError");
+    if (options.signal?.aborted) throw stopped();
     return results.filter((r): r is AudioFileInfo => r !== undefined);
 }

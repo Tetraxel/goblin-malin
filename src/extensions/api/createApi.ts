@@ -29,7 +29,7 @@ import { extensionStore, type ExtensionRecord } from "../extensionStore";
 import { checkSettingsSchema, getExtensionDataDir } from "../manifest";
 import { createTasksApi } from "./tasksApi";
 import { spawnForExtension } from "./processApi";
-import { readAudioFile, scanAudioFolder } from "./filesApi";
+import { listAudioFiles, readAudioFile, scanAudioFolder } from "./filesApi";
 import { askClaude } from "./claudeApi";
 import { defineExtensionTool } from "./agentApi";
 import { type ExtensionSettingsSchema, type GoblinApi, type ProviderRegistryApi } from "./types";
@@ -313,7 +313,8 @@ export function createGoblinApi(record: ExtensionRecord): GoblinApi {
         },
 
         files: {
-            readTags: (filePath) => readAudioFile(filePath, { probeDuration: true }),
+            readTags: (filePath, options) => readAudioFile(filePath, { probeDuration: options?.probeDuration ?? true }),
+            listAudio: (folder, options) => listAudioFiles(folder, options),
             scanAudio: (folder, options) => scanAudioFolder(folder, options),
         },
 

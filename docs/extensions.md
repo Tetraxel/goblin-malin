@@ -192,6 +192,11 @@ const off = goblin.tasks.onChange(() => { … }); // at most once per frame, wha
 
 A `TrackView` has the compiled metadata (`title`, `artists`, `album`, `isrc`, `durationMs`, `year`, `fields`), the user's `overrides`, its `sources` (one per metadata result), its `downloads` (each with an `id`), its `savedFile`, its saved `stems`, its `state`, `status` and `busy`.
 
+To recognise a recording, two more:
+
+- `musicBrainz`: the ids the identity checks concluded on, the ones a saved file would carry (`recording`, `release`, `releaseTrack`, `releaseGroup`, `artist`, `albumArtists`). Absent until they have concluded, or when the sources have changed since.
+- `discoveries`: what each discovery service found, by its key (`{ url, id }`). Weaker evidence: `discoveries.musicBrainz.id` is a recording id found from the ISRC, **or else the first result of a search on the names**, so check it against something else before relying on it.
+
 The same operations as the interface:
 
 ```js
@@ -253,10 +258,12 @@ The global `fetch`, with a time limit. Every call to the outside world must have
 
 ```js
 const info = await goblin.files.readTags("/music/a.flac"); // { path, format, sizeBytes, tags, title, artists, album, isrc, durationMs }
+const tags = await goblin.files.readTags("/music/a.flac", { probeDuration: false }); // no ffprobe, no durationMs
+const entries = await goblin.files.listAudio("/music", { signal }); // { path, sizeBytes, modifiedAt }: nothing is read
 const all = await goblin.files.scanAudio("/music", { probeDuration: true, signal, onProgress: (done, total) => … });
 ```
 
-The app's own tag readers (FLAC and MP3 natively, the rest through ffprobe), with tags named as in Vorbis comments (`TITLE`, `ARTIST`, `ISRC`…). `scanAudio` walks the folder (hidden folders skipped) and reads 8 files at a time.
+The app's own tag readers (FLAC and MP3 natively, the rest through ffprobe), with tags named as in Vorbis comments (`TITLE`, `ARTIST`, `ISRC`…). `scanAudio` walks the folder (hidden folders skipped) and reads 8 files at a time. It reads everything every time (an MP3 whole): for a big folder read often, keep an index of your own with `listAudio`, and read again only the files whose size or date changed. Both answer an empty list for a folder that does not exist.
 
 ### `clipboard`, `open`, `reveal`
 

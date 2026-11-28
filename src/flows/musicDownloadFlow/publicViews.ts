@@ -1,9 +1,17 @@
 import { type Task } from "#base/task/task";
-import { computeCompiledMetadata } from "./utils/compiledMetadata";
+import { computeCompiledMetadata, musicBrainzIdsFromIdentity } from "./utils/compiledMetadata";
+import { isMusicBrainzVerdictStale } from "./musicbrainz/inputKey";
 import { compiledFieldValues } from "./utils/metadataFields";
 import { downloadSourceIds } from "./utils/taskRevision";
 import { type CollectionDownloadTask, type MusicDownloadTaskAttributes, type TrackDownloadTask } from "./types";
-import type { CollectionView, DownloadView, SourceView, TaskView, TrackView } from "#extensions/api/types";
+import type {
+    CollectionView,
+    DiscoveryView,
+    DownloadView,
+    SourceView,
+    TaskView,
+    TrackView,
+} from "#extensions/api/types";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyTask = Task<any>;
@@ -58,6 +66,15 @@ function trackViewOf(task: AnyTask, attrs: TrackDownloadTask): TrackView {
             });
         }
     }
+    // A verdict made from other metadata than the track now holds says nothing about it (as when saving).
+    const identity = isMusicBrainzVerdictStale(attrs.musicBrainzIdentity, compiled)
+        ? undefined
+        : attrs.musicBrainzIdentity;
+    const musicBrainz = musicBrainzIdsFromIdentity(identity);
+    const discoveries: Record<string, DiscoveryView> = {};
+    for (const [key, anchor] of Object.entries(attrs.discoveryAnchors ?? {})) {
+        if (anchor.state === "found") discoveries[key] = { url: anchor.url, id: anchor.id };
+    }
     const rows = attrs.downloadSources ?? [];
     const ids = downloadSourceIds(rows);
     const downloads: DownloadView[] = rows.map((row, i) => {
@@ -98,6 +115,9 @@ function trackViewOf(task: AnyTask, attrs: TrackDownloadTask): TrackView {
         fields: compiledFieldValues(compiled),
         overrides: structuredClone(attrs.metadataOverride ?? {}),
         sources,
+        // A copy, like `genres`: the ids hold the identity's own list of release artists.
+        musicBrainz: musicBrainz ? structuredClone(musicBrainz) : undefined,
+        discoveries,
         downloads,
         savedFile: saved
             ? {
