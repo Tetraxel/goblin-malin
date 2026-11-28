@@ -4,6 +4,7 @@ import * as net from "net";
 import * as fs from "fs";
 import { ensureMpv } from "./mpv-setup";
 import { createIpcEndpoint } from "./ipcEndpoint";
+import { getPlaybackVolume, subscribeToVolume } from "./volume";
 
 export interface PlayerStatus {
     isPlaying: boolean;
@@ -42,6 +43,13 @@ export class MpvPlayer extends EventEmitter {
         super();
         // Prevent unhandled 'error' event crash when no component has subscribed yet
         this.on("error", () => {});
+        subscribeToVolume(() => {
+            if (this._started) this.applyVolume().catch(() => {});
+        });
+    }
+
+    private async applyVolume(): Promise<void> {
+        await this.sendCommand(["set_property", "volume", getPlaybackVolume()]);
     }
 
     // ── Lifecycle ────────────────────────────────────────────────────────
@@ -94,6 +102,8 @@ export class MpvPlayer extends EventEmitter {
         await this.waitForSocket();
         await this.connectWithRetry();
         await this.observeProperties();
+        // Before anything is loaded, so nothing is ever heard at mpv's own level.
+        await this.applyVolume();
     }
 
     /**
@@ -289,9 +299,9 @@ export class MpvPlayer extends EventEmitter {
         await this.sendCommand(["seek", ms / 1000, "absolute+exact"]);
     }
 
-    async setVolume(percent: number): Promise<void> {
+    /** Starts mpv ahead of the first file, which then plays without the wait. */
+    async warmUp(): Promise<void> {
         await this.ensureStarted();
-        await this.sendCommand(["set_property", "volume", Math.round(percent)]);
     }
 
     getStatus(): PlayerStatus {

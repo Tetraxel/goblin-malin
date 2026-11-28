@@ -30,7 +30,7 @@ describe("tui harness steps", () => {
 
     test("a failing step reports the step, the screen, the inputs and the log", async () => {
         const failure = await runScenario({
-            terminal: { cols: 100, rows: 30 },
+            terminal: { cols: 120, rows: 30 },
             steps: [
                 { type: "stable", timeout: 20000 },
                 { type: "key", key: "Down" },

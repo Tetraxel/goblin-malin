@@ -171,7 +171,7 @@ Every shortcut can be rebound in Settings → _Shortcuts_. The essentials:
 | `Del`           | Archive or delete the task                                                                                                        |
 | `Ctrl+Q`        | Quit (asks first; `Ctrl+C` does not quit)                                                                                         |
 
-The hints at the bottom of the screen always show the live binding of whatever is focused. **Select any text by dragging over it** and it is copied when you let go (`Alt`+drag takes a rectangle; Settings → General can turn it off). The **Actions** button drops down things to do to the whole list, such as opening every track in MusicBrainz Picard.
+The hints at the bottom of the screen always show the live binding of whatever is focused. **Select any text by dragging over it** and it is copied when you let go (`Alt`+drag takes a rectangle; Settings → General can turn it off). The **Actions** button drops down things to do to the whole list, such as opening every track in MusicBrainz Picard. The `♪` button at the top right drops down the volume slider.
 
 ## Privacy
 

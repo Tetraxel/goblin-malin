@@ -53,6 +53,7 @@ export type FocusableWindow =
     | "matrixDialog"
     | "tempCleanupModal"
     | "actionsMenu"
+    | "volumeMenu"
     | "chatPanel";
 
 export interface FocusState {

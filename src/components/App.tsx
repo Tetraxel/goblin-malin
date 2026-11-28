@@ -31,10 +31,7 @@ export const App: React.FC = () => {
         // The animated intro brings its own sounds, which this would play over.
         const introPlays = showWelcomeTutorial && animationsEnabled;
         const player = getInstance();
-        player
-            .setVolume(50)
-            .then(() => (introPlays ? undefined : player.play(initWav)))
-            .catch(() => {});
+        (introPlays ? player.warmUp() : player.play(initWav)).catch(() => {});
     }, []);
 
     const [tasks, setTasks] = useState<Task<TaskAttributes>[]>([]);
@@ -148,7 +145,8 @@ export const App: React.FC = () => {
         <ThemeProvider>
             <ShortcutRegistryProvider>
                 <FocusProvider
-                    toolbarButtonCount={TOOLBAR_BUTTONS.length + (updateInfo ? 1 : 0)}
+                    // The list's buttons, then the volume button and the update badge at the right.
+                    toolbarButtonCount={TOOLBAR_BUTTONS.length + 1 + (updateInfo ? 1 : 0)}
                     taskIds={visibleTaskIds}
                     taskColumnCount={columns.length}
                     primaryMode={primaryMode}

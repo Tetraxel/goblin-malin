@@ -1,5 +1,6 @@
 import { Box, Text, type DOMElement } from "ink";
 import React, { useLayoutEffect, useRef } from "react";
+import stringWidth from "string-width";
 import { type ToolbarButtonHook } from "./Toolbar";
 import { useToolbarButtonMouse } from "./useToolbarButtonMouse";
 import { useHoverTarget } from "#base/mouse/useMouseTarget";
@@ -13,10 +14,13 @@ export const ToolbarButtonInvoker = ({
     hook,
     isSelected,
     index,
+    onWidth,
 }: {
     hook: ToolbarButtonHook;
     isSelected: boolean;
     index: number;
+    /** Told the columns the button takes, each time they change. */
+    onWidth: (index: number, width: number) => void;
 }) => {
     const theme = useTheme();
     const actionsRef = useToolbarActionsRef();
@@ -36,6 +40,10 @@ export const ToolbarButtonInvoker = ({
               }
             : undefined;
     });
+
+    // Both paddings, the icon (the spinner is one cell), the gap and the label.
+    const width = enabled ? 3 + (inProgress ? 1 : stringWidth(icon ?? "")) + stringWidth(label ?? "") : 0;
+    useLayoutEffect(() => onWidth(index, width), [onWidth, index, width]);
 
     if (!enabled) return null;
 

@@ -32,6 +32,18 @@ class ScreenSelection {
     private lastPublishedAt = 0;
     private publishTimer: ReturnType<typeof setTimeout> | undefined;
     private readonly listeners = new Set<() => void>();
+    private readonly dragHandles = new Set<(x: number, y: number) => boolean>();
+
+    /**
+     * Keeps the drags that start where `isHandle` says for a control that is dragged (the volume slider): they select
+     * nothing. Returns the way back.
+     */
+    reserveDrag(isHandle: (x: number, y: number) => boolean): () => void {
+        this.dragHandles.add(isHandle);
+        return () => {
+            this.dragHandles.delete(isHandle);
+        };
+    }
 
     /** The selection on screen, if any. */
     get current(): Selection | undefined {
@@ -96,6 +108,7 @@ class ScreenSelection {
     private begin(event: MouseEvent): void {
         // Ctrl / Shift + click is the task list's multi-select, not the start of a selection.
         if (event.ctrl || event.shift || !SettingsStore.getInstance().getAppSettings().general.copyOnSelect) return;
+        if ([...this.dragHandles].some((isHandle) => isHandle(event.x, event.y))) return;
         const frame = getScreenTap().frame;
         const row = frame[event.y];
         if (!row) return;

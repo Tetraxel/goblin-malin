@@ -8,8 +8,6 @@ import { COMPARE, DOWNLOAD, PREVIEW, SAVE } from "./tourSteps";
 // so retiming a step moves its sounds too. Everything melodic is in A (the sources are
 // pitched there) and the music runs at 118 BPM, the tempo the preview step dances to.
 
-export const SOUND_VOLUME = 50; // as the app's other sounds (App.tsx)
-
 /** The song's length is 8:24, but it has faded to nothing by here: the app closes with it. */
 export const OUTRO_SONG_END = 8 * 60 + 20;
 

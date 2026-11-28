@@ -1,12 +1,7 @@
 import { existsSync, readdirSync, statSync } from "fs";
 import * as path from "path";
 import { describe, expect, it } from "vitest";
-import {
-    DRONE_SECONDS,
-    INTRO_CUES,
-    OUTRO_CUES,
-    SOUND_VOLUME,
-} from "../../src/components/WelcomeModal/intro/introSounds";
+import { DRONE_SECONDS, INTRO_CUES, OUTRO_CUES } from "../../src/components/WelcomeModal/intro/introSounds";
 import { buildMixGraph, mixFiles, MpvMix } from "../../src/utils/mpvMix";
 
 describe("buildMixGraph", () => {
@@ -72,7 +67,7 @@ describe("intro sounds", () => {
     });
 
     it("stay silent, without waiting, when audio is off", async () => {
-        await expect(new MpvMix(INTRO_CUES, SOUND_VOLUME).started).resolves.toBeNull();
+        await expect(new MpvMix(INTRO_CUES, 50).started).resolves.toBeNull();
     });
 });
 

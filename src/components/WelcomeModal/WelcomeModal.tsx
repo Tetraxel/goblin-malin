@@ -11,7 +11,8 @@ import { DirectPainter } from "./intro/directPainter";
 import { exitApp } from "#utils/exitApp";
 import { introState } from "#utils/introState";
 import { FINALE, type IntroOutro, renderIntroCanvas, T } from "./intro/introScene";
-import { INTRO_CUES, OUTRO_CUES, OUTRO_SONG_END, SOUND_VOLUME } from "./intro/introSounds";
+import { INTRO_CUES, OUTRO_CUES, OUTRO_SONG_END } from "./intro/introSounds";
+import { getPlaybackVolume } from "#utils/volume";
 import { type TourOptions } from "./intro/tourShared";
 import { toRGB } from "./intro/ui";
 
@@ -101,8 +102,8 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ terminalHeight, term
     const playing = isActive && animationsEnabled;
     useEffect(() => {
         if (!playing) return;
-        const mix = new MpvMix(INTRO_CUES, SOUND_VOLUME);
-        const outroMix = new MpvMix(OUTRO_CUES, SOUND_VOLUME, true);
+        const mix = new MpvMix(INTRO_CUES, getPlaybackVolume());
+        const outroMix = new MpvMix(OUTRO_CUES, getPlaybackVolume(), true);
         sounds.current = mix;
         outroSounds.current = outroMix;
         const giveUp = setTimeout(() => {

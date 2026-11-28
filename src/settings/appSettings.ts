@@ -18,6 +18,9 @@ export type AppSettings = {
          * Shift+drag, still works).
          */
         copyOnSelect: boolean;
+        /** The volume set from the toolbar, 0–100: every sound the app plays. Written through `utils/volume.ts`. */
+        volume: number;
+        volumeMuted: boolean;
         theme: string;
         showWelcomeTutorial: boolean;
         checkForUpdates: boolean;
@@ -51,6 +54,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
         animationsEnabled: true,
         reduceTerminalOutput: process.platform === "win32",
         copyOnSelect: true,
+        volume: 50,
+        volumeMuted: false,
         theme: "dark",
         showWelcomeTutorial: true,
         checkForUpdates: true,

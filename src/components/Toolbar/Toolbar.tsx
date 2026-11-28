@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useCallback, useState } from "react";
 import { Box, Text } from "ink";
 import stringWidth from "string-width";
+import { APP_NAME, fitToolbar } from "./fitToolbar";
 import { useTheme } from "#base/themeContext";
 import { useFocusActions, useFocusChrome, useFocusSecondaryPanel } from "#contexts/FocusContext";
 import { ToolbarButtonInvoker } from "./ToolbarButtonInvoker";
@@ -10,6 +11,7 @@ import { TabBar, type TabDef } from "../TabBar";
 import { type PrimaryMode } from "#types/focus";
 import { type UpdateInfo } from "#updater/updateChecker";
 import { UpdateBadge } from "./UpdateBadge";
+import { VolumeButton } from "./VolumeButton";
 import { useCurrentSessionName } from "./useCurrentSessionName";
 import { APP_VERSION } from "#constants";
 import { ChatTitleBar } from "../ChatPanel/ChatTitleBar";
@@ -48,8 +50,22 @@ export const Toolbar = ({
     const height = toolbar.height;
     const currentSessionName = useCurrentSessionName();
 
-    const isScreenSmall = width < 100;
-    const name = "😉 " + (isScreenSmall ? "" : "Goblin Malin");
+    // The width of each button, reported by the button itself when its label changes.
+    const [buttonWidths, setButtonWidths] = useState<number[]>(() => TOOLBAR_BUTTONS.map(() => 0));
+    const reportButtonWidth = useCallback((index: number, buttonWidth: number) => {
+        setButtonWidths((widths) =>
+            widths[index] === buttonWidth ? widths : widths.map((w, i) => (i === index ? buttonWidth : w))
+        );
+    }, []);
+    // The rest of the line gives way as the room runs out, so that the volume button stays.
+    const fit = fitToolbar({
+        width,
+        buttonsWidth: buttonWidths.reduce((sum, w) => sum + w, 0),
+        sessionName: currentSessionName,
+        version: APP_VERSION,
+        updateVersion: updateInfo?.latestVersion,
+    });
+    const name = "😉 " + (fit.showAppName ? APP_NAME : "");
     const nameWidth = stringWidth(name);
     const splitPositions = [nameWidth + 3];
 
@@ -90,7 +106,15 @@ export const Toolbar = ({
                     {TOOLBAR_BUTTONS.map((hook, index) => {
                         const isSelected = isActive && toolbar.selectedButtonIndex === index;
 
-                        return <ToolbarButtonInvoker key={index} hook={hook} isSelected={isSelected} index={index} />;
+                        return (
+                            <ToolbarButtonInvoker
+                                key={index}
+                                hook={hook}
+                                isSelected={isSelected}
+                                index={index}
+                                onWidth={reportButtonWidth}
+                            />
+                        );
                     })}
                 </Box>
 
@@ -102,22 +126,34 @@ export const Toolbar = ({
                     height={height}
                     flexShrink={1}
                 >
-                    {currentSessionName && !isScreenSmall && (
+                    {currentSessionName && fit.showSessionName && (
                         <>
                             <Text color={theme.text.heading} bold={true} wrap="truncate-end">
                                 {currentSessionName}
                             </Text>
-                            <Text dimColor>·</Text>
+                            <Box flexShrink={0}>
+                                <Text dimColor>·</Text>
+                            </Box>
                         </>
                     )}
+                    <VolumeButton
+                        compact={fit.compactVolume}
+                        isSelected={isActive && toolbar.selectedButtonIndex === TOOLBAR_BUTTONS.length}
+                        index={TOOLBAR_BUTTONS.length}
+                    />
                     {updateInfo ? (
                         <UpdateBadge
                             version={updateInfo.latestVersion}
-                            isSelected={isActive && toolbar.selectedButtonIndex === TOOLBAR_BUTTONS.length}
-                            index={TOOLBAR_BUTTONS.length}
+                            short={fit.shortBadge}
+                            isSelected={isActive && toolbar.selectedButtonIndex === TOOLBAR_BUTTONS.length + 1}
+                            index={TOOLBAR_BUTTONS.length + 1}
                         />
                     ) : (
-                        <Text dimColor>v{APP_VERSION}</Text>
+                        fit.showVersion && (
+                            <Box flexShrink={0}>
+                                <Text dimColor>v{APP_VERSION}</Text>
+                            </Box>
+                        )
                     )}
                 </Box>
             </Box>
