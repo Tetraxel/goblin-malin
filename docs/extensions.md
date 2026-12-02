@@ -106,6 +106,7 @@ goblin.version; // the app's version, "0.3.0"
 goblin.extension; // { name, displayName, version, folder, dataDir, development }
 goblin.paths.appData; // the app's data folder
 goblin.paths.outputDir(); // where tracks are saved (Settings → Download), read now
+goblin.paths.tempDir(); // where downloads wait before they are saved: not part of anyone's library
 ```
 
 `extension.dataDir` is a folder of its own (`<data folder>/extension-data/<name>/`) for files it keeps; `development` is true when it was loaded with `--extension`.
@@ -150,7 +151,7 @@ const last = await goblin.storage.get("lastScan");
 await goblin.storage.delete("lastScan");
 ```
 
-A small JSON file in `dataDir`, written in the background, one write at a time.
+A small JSON file in `dataDir`, written in the background, one write at a time. A damaged file is never written over: it is renamed `storage.json.broken-…` and the storage starts empty.
 
 ### `actions`
 
@@ -207,7 +208,10 @@ await goblin.tasks.run(ids); // like Run selected: resolves with why nothing sta
 await goblin.tasks.stop(ids); // or stop() for every run
 ```
 
-`remove` works like Delete: a busy task stays, an album / playlist / group goes whole or not at all, and the files already saved stay on disk.
+- `add` with `start: true` joins the run that is already going on; its answer has `notStarted` (why) when the tracks could not be started.
+- `remove` works like Delete: a busy task stays, an album / playlist / group goes whole (its tracks with it) or not at all, and the files already saved stay on disk.
+- `run` asks the user before running a finished track again, as "Restart" does: its metadata and download rows are rebuilt.
+- `stop(ids)` stops those tasks only, the ones still queued included; an album stops with its tracks.
 
 Changing a track goes through `edit(id)`, whose methods are the **same named methods the panels call**, with their checks:
 
@@ -215,7 +219,7 @@ Changing a track goes through `edit(id)`, whose methods are the **same named met
 const editor = goblin.tasks.edit(id);
 await editor.patchMetadata({ trackName: "Title", artists: ["A", "B"], year: 2001, genres: null }); // null clears an override
 await editor.addSources(["https://www.deezer.com/track/…"]); // kept across restarts, like the user's own
-await editor.removeSource(url);
+await editor.removeSource(url); // only a link this extension added
 await editor.selectDownload(downloadId);
 await editor.rejectDownload(downloadId, true);
 await editor.setOutput({ dir: "/music/incoming", fileName: null });
@@ -244,7 +248,7 @@ const { code, signal, stdout, stderr } = await goblin.spawn("beet", ["import", "
 });
 ```
 
-Use it instead of `child_process`: the program gets the app's environment **without any credential the app keeps**, it is killed with the app (and on Windows with every program it started), and on `signal` or `timeoutMs`. It resolves when the program ends (a non-zero code does not reject); it rejects when the program cannot be started. No shell: pass `/bin/sh -c …` or `cmd /d /s /c …` yourself (see after-save-command).
+Use it instead of `child_process`: the program gets the app's environment **without any credential the app keeps**, it is killed with the app, on `signal` and after `timeoutMs`, with every program it started (on macOS and Linux it leads its own process group, which is asked to end, then forced to after 2 s). It resolves when the program ends (a non-zero code does not reject); it rejects when the program cannot be started. No shell: pass `/bin/sh -c …` or `cmd /d /s /c …` yourself. For `cmd`, wrap the whole line in quotes and set `windowsVerbatimArguments: true`, or its quotes are mangled (see after-save-command).
 
 ### `fetch`
 
@@ -292,6 +296,7 @@ const off = goblin.on("track.saved", async ({ track, path, format }, { signal })
 - Handlers run **after** the fact, asynchronously: they never slow the pipeline, and an error is logged with the extension's name, never thrown at it.
 - Each has a time limit, 30 s by default (`timeoutMs`, up to 10 minutes). When it is up, `signal` aborts; pass it on to `spawn` and `fetch`. Leave a margin between what your handler really needs and its limit: past it the handler is reported as too slow, whatever it was doing.
 - The handlers of one extension for one track run one after the other: two `track.saved` of the same track never overlap. A handler that ran out of time is given 2 seconds after its `signal` aborted to end before the next one starts; one that ignores its signal for longer is abandoned (and could then run beside the next).
+- A handler added for `app.ready` once the app is ready (an extension allowed during the run) is told at once.
 - Payloads are frozen views, like `tasks.get()`.
 
 ## Providers
@@ -345,6 +350,7 @@ export default function activate(goblin) {
 ```
 
 - The key is prefixed with the extension's name (`my-extension.myserver`). The `platform` of its metadata and of `parseUrl` **must be that full key**: `goblin.providers.keyOf()` gives it.
+- `parseUrl`, `findLinks` and `resolveLink` are asked about every pasted link: one that throws or answers the wrong type counts as "not my link", and is logged once.
 - It appears in Settings (with its `defaultSettings`), the first-run picker, the columns and the sources, like a built-in provider.
 - **When the extension is gone** (off, failed, removed), the tracks that came from it keep all their data: their sources, the user's links and overrides. Its platform is shown as "_key_ (extension _name_ is not loaded)", its sources cannot be fetched again, and nothing is migrated when it comes back.
 - An extension loaded later in a run (allowed from the trust question) reaches the tasks added from then on; the tracks already in the list get its providers at the next start.
@@ -364,6 +370,8 @@ goblin.agent.defineTool({
     run: async (input, ctx) => { … return { owned: [...] }; },
 });
 ```
+
+The full name (`<extension>__<name>`) has at most 48 characters.
 
 It is checked like the app's own tools (a summary, a kind, a JSON-Schema input, what it locks) and its input is validated before `run`. Its summary tells Claude which extension it comes from.
 
@@ -406,7 +414,7 @@ An extension runs inside the app: the app's rules are its rules.
 Node has no real sandbox, and the app does not pretend to have one: **an extension can do anything the app can** (read and change files, use the network, read the credentials). So:
 
 - The first time the app finds an extension, it asks once the interface is up: _Not now_ (asked again at the next start), _Never_ (off until turned on in Settings), _Load it_ (loaded at once).
-- The answer is kept in `extensions.json` in the data folder, with a hash of the extension's folder: every file's path and content, each symbolic link by where it points, and `node_modules/` by package (the name and `package.json` of each, so an install or an update shows; code edited in place inside a package with its version kept does not). **When anything changes, the question is asked again**: an update is a new decision. A folder holding a link that leaves it is refused (its target could change with nothing in the folder changing), as is an entry file that is such a link.
+- The answer is kept in `extensions.json` in the data folder, with a hash of the extension's folder: every file's path and content, each symbolic link by where it points, and the folder's own `node_modules/` by package (the name and `package.json` of each, so an install or an update shows; code edited in place inside a package with its version kept does not). **When anything changes, the question is asked again**: an update is a new decision. A folder holding a link that leaves it is refused (its target could change with nothing in the folder changing), as is an entry file that is such a link. `entry` cannot be in `node_modules/` or `.git/`.
 - **Settings → Extensions** lists every extension found: its state (loaded · off · waiting for your answer · its files changed · failed: _reason_ · needs API v2), its switch, its settings, what it adds, its log lines and its folder. Switching one off takes effect at the next start; switching one on asks the question again.
 - `--extension <folder>` (or `GOBLIN_EXTENSION`) loads a folder without asking, for its author. It is never recorded, and the log says so at every start. It takes the name over an installed copy for that run.
 - A crash report names the loaded extensions; `--no-extensions` is the first thing to try.

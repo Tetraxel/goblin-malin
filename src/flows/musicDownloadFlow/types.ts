@@ -521,6 +521,8 @@ export type UserSource = {
     uri: string;
     /** ISO date-time. */
     addedAt: string;
+    /** The extension that added it, which may then remove it. Left out for a link the user added. */
+    addedBy?: string;
 };
 
 //----------------------//

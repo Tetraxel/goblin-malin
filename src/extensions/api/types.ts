@@ -221,12 +221,18 @@ export interface TrackEditor {
     patchMetadata(patch: Record<string, unknown>): Promise<TrackView>;
     /** Track links of other platforms, pasted onto the track (kept across restarts, like the user's own). */
     addSources(urls: string[]): Promise<{ added: string[]; skipped: { url: string; reason: string }[] }>;
-    /** Removes a link the user (or an extension) added. `url` as it was given. */
+    /**
+     * Removes a link **this extension** added (`url` as it was given). A link the user added, or another extension,
+     * is refused (`invalid`): only the user deletes those. False when the track has no such link.
+     */
     removeSource(url: string): Promise<boolean>;
     /** Picks the download the track is saved from. */
     selectDownload(downloadId: string): Promise<TrackView>;
     rejectDownload(downloadId: string, rejected: boolean): Promise<TrackView>;
-    /** Folder / file name this track is saved under (undefined: Settings' own). */
+    /**
+     * Folder (an absolute path) and file name (without a folder) this track is saved under. `null` goes back to
+     * Settings' own; forbidden characters in the name become `_`.
+     */
     setOutput(options: { dir?: string | null; fileName?: string | null }): Promise<TrackView>;
     /** Which stages a run does. */
     setRunFlags(flags: { fetchMetadata?: boolean; download?: boolean }): Promise<TrackView>;
@@ -248,11 +254,14 @@ export interface ExtensionTasks {
     selected(): TaskView[];
     /** Called (at most once per frame) after any task changed. Returns the function that stops it. */
     onChange(listener: () => void): () => void;
-    /** Adds links as tasks, like pasting them (short links are followed first). Not started unless `start`. */
+    /**
+     * Adds links as tasks, like pasting them (short links are followed first). Not started unless `start`, which
+     * joins the run already going on; `notStarted` says why when they could not be started.
+     */
     add(
         urls: string[],
         options?: { fetchMetadata?: boolean; download?: boolean; start?: boolean }
-    ): Promise<{ added: string[]; skipped: { url: string; reason: string }[] }>;
+    ): Promise<{ added: string[]; skipped: { url: string; reason: string }[]; notStarted?: string }>;
     /**
      * Removes tasks from the list for good, like Delete (busy ones are left; an album goes whole). Asks the user first
      * unless `confirm: false`. Resolves with the ids removed.
@@ -260,9 +269,12 @@ export interface ExtensionTasks {
     remove(ids: string[], options?: { confirm?: boolean; reason?: string }): Promise<string[]>;
     /** Moves tasks to the archive (reversible, no question). Resolves with how many. */
     archive(ids: string[]): Promise<number>;
-    /** Starts these tasks, like Run selected. Resolves with why nothing started, or undefined. */
+    /**
+     * Starts these tasks, like Run selected. Asks the user first when a finished track would be run again (that
+     * rebuilds it). Resolves with why nothing started, or undefined.
+     */
     run(ids: string[]): Promise<string | undefined>;
-    /** Stops every run (like Stop), or the runs of these tasks only. */
+    /** Stops every run (like Stop), or these tasks only, queued ones included (an album goes with its tracks). */
     stop(ids?: string[]): Promise<void>;
     /** A track to change. Throws when there is no track with this id. */
     edit(id: string): TrackEditor;
@@ -361,6 +373,8 @@ export type SpawnOptions = {
     signal?: AbortSignal;
     /** Kills it after this long (default 10 minutes). */
     timeoutMs?: number;
+    /** Windows: the arguments are passed as written, without quoting. Needed to hand a command line to `cmd /c`. */
+    windowsVerbatimArguments?: boolean;
 };
 
 export type SpawnResult = { code: number | null; signal: string | null; stdout: string; stderr: string };
@@ -448,6 +462,8 @@ export interface GoblinApi {
         appData: string;
         /** Where tracks are saved (Settings → Download), read now. */
         outputDir(): string;
+        /** Where downloads wait before they are saved (Settings → Download), read now. */
+        tempDir(): string;
     }>;
 
     readonly log: { debug: LogFn; info: LogFn; warn: LogFn; error: LogFn };

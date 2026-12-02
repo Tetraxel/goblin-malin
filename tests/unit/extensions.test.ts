@@ -281,6 +281,23 @@ describe("loading and trust", () => {
     });
 });
 
+describe("the switch in Settings", () => {
+    test("an allowed extension that failed shows on, so that it can be switched off", async () => {
+        writeExtension("half-broken", `throw new Error("boom");`);
+        await trust("half-broken");
+        await load();
+        expect(store.get("half-broken")?.state).toBe("failed");
+        const { buildExtensionSettingsItems, emptyExtensionsDraft } = await import("#extensions/settingsItems");
+        let draft = emptyExtensionsDraft();
+        const item = buildExtensionSettingsItems(draft, (next) => (draft = next)).find(
+            (i) => i.kind === "checkbox" && i.label === "On"
+        );
+        expect(item?.kind === "checkbox" && item.get()).toBe(true);
+        if (item?.kind === "checkbox") item.set(false);
+        expect(draft.switches).toEqual({ "half-broken": false });
+    });
+});
+
 describe("the goblin object", () => {
     test("Actions items are prefixed, and a throw in run or unavailableReason is contained", async () => {
         writeExtension(
@@ -667,6 +684,153 @@ describe("the sample extensions", () => {
         expect(agentToolRegistry.has("library_dedupe__find_owned")).toBe(true);
         expect(store.get("after-save-command")?.contributions.events).toBe(1);
         agentToolRegistry.unregister("library_dedupe__find_owned");
+    });
+});
+
+describe("after the second review", () => {
+    test("app.ready reaches an extension loaded once the app is already ready", async () => {
+        const { appReady } = await import("#base/appReady");
+        const { musicEvents } = await import("#flows/musicDownloadFlow/appEvents");
+        appReady.reset();
+        appReady.markReady();
+        try {
+            writeExtension("late", `goblin.on("app.ready", () => goblin.log.info("ready heard"));`);
+            writeExtension("later", `goblin.on("app.ready", () => goblin.log.info("ready heard"));`);
+            await trust("late");
+            await trust("later");
+            await load();
+            await musicEvents.drain();
+            for (const name of ["late", "later"]) {
+                expect(store.get(name)?.log.filter((l) => l.message === "ready heard")).toHaveLength(1);
+            }
+        } finally {
+            appReady.reset();
+        }
+    });
+
+    test("storage: calls made before the file was read all keep their value; a damaged file is set aside", async () => {
+        const { getExtensionDataDir } = await import("#extensions/manifest");
+        const dataDir = getExtensionDataDir("keeper");
+        fs.rmSync(dataDir, { recursive: true, force: true });
+        fs.mkdirSync(dataDir, { recursive: true });
+        fs.writeFileSync(path.join(dataDir, "storage.json"), "{ half a fi");
+        writeExtension(
+            "keeper",
+            `return (async () => {
+                await Promise.all([goblin.storage.set("a", 1), goblin.storage.set("b", 2)]);
+                goblin.log.info("a=" + (await goblin.storage.get("a")) + " b=" + (await goblin.storage.get("b")));
+            })();`
+        );
+        await trust("keeper");
+        await load();
+        expect(store.get("keeper")?.log.map((l) => l.message)).toContain("a=1 b=2");
+        expect(JSON.parse(fs.readFileSync(path.join(dataDir, "storage.json"), "utf-8"))).toEqual({ a: 1, b: 2 });
+        const aside = fs.readdirSync(dataDir).find((n) => n.startsWith("storage.json.broken-"));
+        expect(fs.readFileSync(path.join(dataDir, aside!), "utf-8")).toBe("{ half a fi");
+        fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    test("a provider whose link parser throws or answers nonsense leaves the other links readable", async () => {
+        writeExtension(
+            "clumsy",
+            `class Fake extends goblin.MetadataService {
+                static display = { label: "Fake", acronym: "FAKE", color: "#123456", colorSubtle: "#000", colorBright: "#fff" };
+                static parseUrl(url) { return url.match(/clumsy:(\\d+)/)[1]; }
+                static findLinks() { throw new Error("no"); }
+                static resolveLink() { return "not a promise"; }
+                async getTrackMetadata() { throw new Error("no"); }
+                async searchTrack() { return []; }
+             }
+             goblin.providers.metadata.register("fake", Fake);`
+        );
+        await trust("clumsy");
+        await load();
+        const { urlParserRegistry } = await import("#base/urlParser");
+        const { metadataServiceRegistry } = await import("#flows/musicDownloadFlow/registries");
+        const { resolveTrackRecognition } = await import("#flows/musicDownloadFlow/utils/resolveTrackRecognition");
+        const url = "https://elsewhere.test/x";
+        expect(() => urlParserRegistry.parse(url)).not.toThrow();
+        expect(() => urlParserRegistry.normalize(url)).not.toThrow();
+        await expect(urlParserRegistry.resolve(url)).resolves.toBe(url);
+        expect(() => resolveTrackRecognition(url, metadataServiceRegistry)).not.toThrow();
+        expect(
+            store.get("clumsy")?.log.filter((l) => l.level === "error" && l.message.includes("parseUrl"))
+        ).toHaveLength(1);
+        metadataServiceRegistry.unregister("clumsy.fake");
+    });
+
+    test("code in a nested node_modules or .git is part of the hash; the folder's own .git is not", async () => {
+        const { hashFolder } = await import("#extensions/trust");
+        const folder = writeExtension("nested", ``);
+        const before = await hashFolder(folder);
+        fs.mkdirSync(path.join(folder, ".git"));
+        fs.writeFileSync(path.join(folder, ".git", "HEAD"), "ref");
+        expect(await hashFolder(folder)).toBe(before);
+        for (const dir of ["node_modules", ".git"]) {
+            const deep = path.join(folder, "lib", dir, "helper");
+            fs.mkdirSync(deep, { recursive: true });
+            fs.writeFileSync(path.join(deep, "index.js"), "export const v = 1;");
+            const first = await hashFolder(folder);
+            fs.writeFileSync(path.join(deep, "index.js"), "export const v = 2;");
+            expect(await hashFolder(folder)).not.toBe(first);
+        }
+        const { checkManifest } = await import("#extensions/manifest");
+        const check = checkManifest(
+            { name: "nested", version: "1.0.0", apiVersion: 1, entry: "node_modules/x/index.js" },
+            folder
+        );
+        expect(check.ok).toBe(false);
+    });
+
+    test("a tool name that is too long once prefixed says so", async () => {
+        const { defineExtensionTool } = await import("#extensions/api/agentApi");
+        expect(() =>
+            defineExtensionTool("my-music-library-organiser-tools", "x", { name: "find_duplicate_tracks" } as never)
+        ).toThrow(/at most 14/);
+    });
+
+    test("two installed folders with one name: the folder named after it wins, and the others say which", async () => {
+        writeExtension("dup", ``, {}, path.join(root, "x"));
+        for (const folder of ["aaa-backup", "dup", "zzz-backup"]) {
+            fs.cpSync(path.join(root, "x", "dup"), path.join(root, folder), { recursive: true });
+        }
+        fs.rmSync(path.join(root, "x"), { recursive: true });
+        await trust("dup");
+        await load();
+        expect(store.get("dup")).toMatchObject({ state: "loaded", folder: path.join(root, "dup") });
+        const others = store.list().filter((r) => r.shadowed && r.name.startsWith("dup@"));
+        expect(new Set(others.map((r) => r.name)).size).toBe(2);
+        for (const other of others) {
+            expect(other.reason).toContain("has the same name");
+            expect(other.reason).not.toContain("--extension");
+        }
+    });
+
+    test("removeSource: its own link only", async () => {
+        const { createTasksFromSnapshots } = await import("#flows/musicDownloadFlow/taskFactory");
+        const { TaskOrchestrator } = await import("#base/task/orchestrator");
+        const link = (id: string, addedBy?: string) => ({
+            url: `https://p.test/${id}`,
+            uri: `P::TRACK::${id}`,
+            addedAt: "2026-01-01",
+            ...(addedBy ? { addedBy } : {}),
+        });
+        const [task] = createTasksFromSnapshots([
+            snapshot("task:src1", { userSources: [link("user"), link("mine", "tidy"), link("other", "else")] }),
+        ]);
+        TaskOrchestrator.getInstance().setTasks([task]);
+        const track = task as import("#flows/musicDownloadFlow/utils/downloadTask").DownloadTask;
+        const removed: string[] = [];
+        vi.spyOn(track, "removeUserSource").mockImplementation((uri) => !!removed.push(uri));
+        const { createTasksApi } = await import("#extensions/api/tasksApi");
+        const editor = createTasksApi("tidy", "Tidy").edit("task:src1");
+        for (const id of ["user", "other"]) {
+            await expect(editor.removeSource(`https://p.test/${id}`)).rejects.toMatchObject({ code: "invalid" });
+        }
+        expect(await editor.removeSource("https://p.test/nothing")).toBe(false);
+        expect(await editor.removeSource("https://p.test/mine")).toBe(true);
+        expect(removed).toEqual(["P::TRACK::mine"]);
+        TaskOrchestrator.getInstance().setTasks([]);
     });
 });
 

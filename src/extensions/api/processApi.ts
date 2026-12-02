@@ -1,10 +1,12 @@
-import { spawn as nodeSpawn } from "child_process";
+import { spawn as nodeSpawn, type ChildProcess } from "child_process";
 import { appSecrets } from "#base/appSecrets";
 import { registerAgentCleanup } from "#base/agent/cleanup";
 import { killProcessTree } from "#utils/killProcessTree";
 import { type SpawnOptions, type SpawnResult } from "./types";
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
+/** How long a program asked to end has before it is forced to (macOS, Linux). */
+const KILL_GRACE_MS = 2_000;
 /** What is kept of a program's output (each of stdout / stderr): the end of it, when it says more. */
 const MAX_OUTPUT_CHARS = 4 * 1024 * 1024;
 
@@ -20,10 +22,37 @@ function keepTail(current: string, chunk: string): string {
     return next.length > MAX_OUTPUT_CHARS ? next.slice(next.length - MAX_OUTPUT_CHARS) : next;
 }
 
+/** Signals the program's whole process group, which it leads (spawned `detached`). */
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+    if (!child.pid) return;
+    try {
+        process.kill(-child.pid, signal);
+    } catch {
+        /* nothing of the group is left */
+    }
+}
+
+/**
+ * Ends a program and the programs it started. Windows: `killProcessTree`. Elsewhere its process group is asked to
+ * end, then forced to; the pipes are closed too, in case something that left the group still holds them.
+ */
+function endProgram(child: ChildProcess): void {
+    if (process.platform === "win32") {
+        killProcessTree(child);
+        return;
+    }
+    signalGroup(child, "SIGTERM");
+    setTimeout(() => {
+        signalGroup(child, "SIGKILL");
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+    }, KILL_GRACE_MS).unref?.();
+}
+
 /**
  * `goblin.spawn`: runs a program and resolves with its exit code and output once it ends (it never rejects for a
  * non-zero exit; it rejects when the program cannot be started). Killed with the app, on `signal` and after
- * `timeoutMs`, with the programs it started (`killProcessTree`).
+ * `timeoutMs`, with the programs it started ({@link endProgram}).
  */
 export function spawnForExtension(
     command: string,
@@ -39,13 +68,17 @@ export function spawnForExtension(
             cwd: options.cwd,
             env: childEnvironment(options.env),
             windowsHide: true,
+            windowsVerbatimArguments: options.windowsVerbatimArguments,
+            // Leads its own process group, so that what it starts can be ended with it. Not on Windows, where this
+            // would open a console and the tree is found by process id.
+            detached: process.platform !== "win32",
             stdio: ["pipe", "pipe", "pipe"],
         });
         let stdout = "";
         let stderr = "";
         let settled = false;
-        const forget = registerAgentCleanup(() => killProcessTree(child));
-        const kill = () => killProcessTree(child);
+        const kill = () => endProgram(child);
+        const forget = registerAgentCleanup(kill);
         const timer = setTimeout(kill, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
         timer.unref?.();
         options.signal?.addEventListener("abort", kill, { once: true });

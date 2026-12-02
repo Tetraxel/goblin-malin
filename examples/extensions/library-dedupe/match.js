@@ -1,4 +1,6 @@
 // @ts-check
+import path from "node:path";
+
 /**
  * Matching the tracks of the list against the files of a library. Pure functions, no `goblin`: the unit tests import
  * this file directly (tests/unit/extensionSamples.test.ts).
@@ -28,6 +30,31 @@ export function normalise(text) {
         .replace(/&/g, " and ")
         .replace(/[^a-z0-9]+/g, " ")
         .trim();
+}
+
+/**
+ * The files of a scan that belong to the library: not the app's own downloads waiting to be saved, which would make a
+ * track "already owned" because of itself. Those are everything under the temporary folder (when it is inside the
+ * scanned one, not when it is the scanned one) and the files the tracks list as downloads.
+ * @template {{ path: string }} F
+ * @param {readonly F[]} files
+ * @param {{ folder: string, tempDir: string, downloads: readonly string[], saved: readonly string[], platform?: string }} where
+ * @returns {F[]}
+ */
+export function libraryFiles(files, { folder, tempDir, downloads, saved, platform = process.platform }) {
+    /** @param {string} p */
+    const key = (p) => (platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+    /** @param {string} dir */
+    const under = (dir) => (dir.endsWith(path.sep) ? dir : dir + path.sep);
+    const temp = key(tempDir);
+    const skipTemp = temp !== key(folder) && temp.startsWith(under(key(folder)));
+    // A saved track's row may point at the file it was saved as: that one is part of the library.
+    const kept = new Set(saved.map(key));
+    const pending = new Set(downloads.map(key).filter((p) => !kept.has(p)));
+    return files.filter((file) => {
+        const p = key(file.path);
+        return !pending.has(p) && !(skipTemp && p.startsWith(under(temp)));
+    });
 }
 
 /** @param {string | undefined} isrc */

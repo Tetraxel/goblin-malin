@@ -1,4 +1,4 @@
-import { agentToolRegistry, describeProblem } from "#base/agent/agentToolRegistry";
+import { agentToolRegistry, describeProblem, MAX_TOOL_NAME_LENGTH } from "#base/agent/agentToolRegistry";
 import { AgentToolError, defineAgentTool, type AgentToolDefinition } from "#base/agent/agentTool";
 import { type JsonSchema } from "#base/agent/jsonSchema";
 import { agentWrite, requireDownloadTask } from "#flows/musicDownloadFlow/agent/taskAccess";
@@ -28,6 +28,13 @@ export function defineExtensionTool(
         throw new Error(`Tool "${String(def.name)}": its name must be snake_case`);
     }
     const name = extensionToolName(extension, def.name);
+    if (name.length > MAX_TOOL_NAME_LENGTH) {
+        const room = MAX_TOOL_NAME_LENGTH - extensionToolName(extension, "").length;
+        throw new Error(
+            `Tool "${def.name}": its name in the chat, "${name}", is over ${MAX_TOOL_NAME_LENGTH} characters; ` +
+                `with this extension's name, a tool name has at most ${room}`
+        );
+    }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const tool: AgentToolDefinition<any> = defineAgentTool({
         name,
@@ -52,6 +59,7 @@ export function defineExtensionTool(
                             label: `${name} → ${label}`,
                             change: async (as) => {
                                 const editor = createTrackEditor(taskId, {
+                                    extension,
                                     actor: as.actor ?? "agent",
                                     guard: async (_task, fn) => fn(),
                                 });

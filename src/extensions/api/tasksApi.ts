@@ -8,12 +8,13 @@ import { getArchivedTaskIds } from "#sessions/archive";
 import { DownloadTask, TaskLockedError } from "#flows/musicDownloadFlow/utils/downloadTask";
 import { createTasksFromUrls, importTasks } from "#flows/musicDownloadFlow/taskFactory";
 import { runSelected, stopAll } from "#flows/musicDownloadFlow/runController";
+import { confirmRestartTracks, restartLosesWork } from "#flows/musicDownloadFlow/utils/confirmReset";
 import { taskIdFromUrl } from "#flows/musicDownloadFlow/utils/taskId";
 import { withoutBusy } from "#flows/musicDownloadFlow/utils/busyTasks";
 import { downloadSourceIds } from "#flows/musicDownloadFlow/utils/taskRevision";
 import { OverrideValidationError } from "#flows/musicDownloadFlow/utils/overrideValidation";
 import { taskView, trackView } from "#flows/musicDownloadFlow/publicViews";
-import { type TrackDownloadTask } from "#flows/musicDownloadFlow/types";
+import { type MusicDownloadTaskAttributes, type TrackDownloadTask } from "#flows/musicDownloadFlow/types";
 import { type LockHolder } from "#base/task/taskLock";
 import { type ExtensionTasks, type TaskFilter, type TaskView, type TrackEditor, type TrackView } from "./types";
 
@@ -98,6 +99,16 @@ export function extensionWrite<T>(
     });
 }
 
+/** The ids, plus the tracks of each album, playlist or group among them: a collection is acted on whole. */
+function withChildren(ids: readonly string[]): string[] {
+    const all = new Set(ids);
+    for (const id of ids) {
+        const attrs = orchestrator().getTask(id)?.getAttributes() as MusicDownloadTaskAttributes | undefined;
+        if (attrs?.kind === "collection") for (const child of attrs.childTaskIds) all.add(child);
+    }
+    return [...all];
+}
+
 /** Artist names as plain text become the artist objects the panel stores. */
 function normalisePatch(patch: Record<string, unknown>): Record<string, unknown> {
     const out: Record<string, unknown> = { ...patch };
@@ -116,15 +127,21 @@ function rowIndex(task: DownloadTask, downloadId: string): number {
 }
 
 type EditorMode = {
+    /** The extension editing: the links it adds are marked as its own, the only ones it may remove. */
+    extension: string;
     /** Who the named methods are called as: the user's side (an extension acting for them) or Claude (a chat tool). */
     actor: LockHolder;
     /** How each change runs: through {@link extensionWrite}, or directly (a chat tool's `agentWrite` guards it). */
     guard: <T>(task: DownloadTask, change: () => T | Promise<T>) => Promise<T>;
 };
 
-const USER_MODE: EditorMode = { actor: "user", guard: (task, change) => extensionWrite(task, change) };
+const userMode = (extension: string): EditorMode => ({
+    extension,
+    actor: "user",
+    guard: (task, change) => extensionWrite(task, change),
+});
 
-export function createTrackEditor(id: string, mode: EditorMode = USER_MODE): TrackEditor {
+export function createTrackEditor(id: string, mode: EditorMode): TrackEditor {
     const task = requireTrack(id);
     const as = { actor: mode.actor };
     const extensionWrite = mode.guard;
@@ -138,13 +155,20 @@ export function createTrackEditor(id: string, mode: EditorMode = USER_MODE): Tra
             }),
         addSources: (urls) =>
             extensionWrite(task, async () => {
-                const result = await task.addUserSources(urls, as);
+                const result = await task.addUserSources(urls, { ...as, addedBy: mode.extension });
                 return { added: result.added.map((s) => s.url), skipped: result.skipped };
             }),
         removeSource: (url) =>
             extensionWrite(task, () => {
                 const entry = (task.getAttributes()?.userSources ?? []).find((s) => s.url === url || s.uri === url);
-                return entry ? task.removeUserSource(entry.uri, as) : false;
+                if (!entry) return false;
+                if (entry.addedBy !== mode.extension) {
+                    throw new ExtensionWriteError(
+                        `${url} was not added by this extension: only the user can delete it`,
+                        "invalid"
+                    );
+                }
+                return task.removeUserSource(entry.uri, as);
             }),
         selectDownload: (downloadId) =>
             extensionWrite(task, () => {
@@ -156,11 +180,9 @@ export function createTrackEditor(id: string, mode: EditorMode = USER_MODE): Tra
                 task.rejectDownloadSource(rowIndex(task, downloadId), rejected, as);
                 return after();
             }),
-        setOutput: ({ dir, fileName }) =>
+        setOutput: (change) =>
             extensionWrite(task, () => {
-                task.assertWritable(as);
-                if (dir !== undefined) task.setOutputDir(dir ?? undefined);
-                if (fileName !== undefined) task.setOutputFilename(fileName ?? undefined);
+                task.setOutput(change, as);
                 return after();
             }),
         setRunFlags: ({ fetchMetadata, download }) =>
@@ -194,7 +216,7 @@ export function createTrackEditor(id: string, mode: EditorMode = USER_MODE): Tra
 }
 
 /** `goblin.tasks` for one extension (`label` names it in the questions it asks). */
-export function createTasksApi(label: string): ExtensionTasks {
+export function createTasksApi(extension: string, label: string = extension): ExtensionTasks {
     return {
         list(filter = {}) {
             const views: TaskView[] = [];
@@ -265,12 +287,16 @@ export function createTasksApi(label: string): ExtensionTasks {
             });
             importTasks(tasks);
             const ids = tasks.map((t) => t.getId());
-            if (options.start) await runSelected(new Set(ids));
-            return { added: ids, skipped };
+            // New tasks have nothing to reset: they can join a batch that is already running.
+            if (!options.start || orchestrator().join(ids)) return { added: ids, skipped };
+            const notStarted = await runSelected(new Set(ids));
+            return { added: ids, skipped, ...(notStarted ? { notStarted } : {}) };
         },
         async remove(ids, options = {}) {
             const o = orchestrator();
-            const requested = ids.map((id) => o.getTask(id)).filter((t): t is NonNullable<typeof t> => !!t);
+            const requested = withChildren(ids)
+                .map((id) => o.getTask(id))
+                .filter((t): t is NonNullable<typeof t> => !!t);
             // Like Delete: a busy task stays, and an album / playlist / group goes whole or not at all.
             const idle = withoutBusy(requested, (id) => o.getTask(id));
             if (idle.length === 0) return [];
@@ -307,14 +333,28 @@ export function createTasksApi(label: string): ExtensionTasks {
             return SessionManager.getInstance().archiveTasks(ids);
         },
         async run(ids) {
+            const o = orchestrator();
+            // Running a finished track again rebuilds it: the user is asked first, as with "Restart". Not asked while
+            // a batch is going: nothing would be started anyway.
+            if (!o.isProcessing()) {
+                const losing = ids
+                    .map((id) => o.getTask(id))
+                    .map((t) => (t instanceof DownloadTask && !t.isBusy() && restartLosesWork(t) ? t : undefined))
+                    .filter((t) => t !== undefined);
+                const what = losing.length === 1 ? "a track" : "tracks";
+                const askedBy = `The extension "${label}" asks to run ${what} again.`;
+                if (!(await confirmRestartTracks(losing, askedBy))) {
+                    return "Not started: restarting a finished track was not allowed.";
+                }
+            }
             return runSelected(new Set(ids));
         },
         async stop(ids) {
             if (!ids) return stopAll();
-            for (const id of ids) orchestrator().getTask(id)?.abortRun();
+            orchestrator().stopTasks(withChildren(ids));
         },
         edit(id) {
-            return createTrackEditor(id);
+            return createTrackEditor(id, userMode(extension));
         },
     };
 }

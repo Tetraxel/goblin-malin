@@ -17,9 +17,16 @@ const defaultOut: Out = {
     error: (line) => process.stderr.write(`${line}\n`),
 };
 
-function run(command: string, args: string[], cwd?: string): Promise<number> {
+/**
+ * Runs a program, its output shown. `shell` is for Windows' `npm.cmd`, which only a shell can start: the arguments
+ * are then joined unescaped, so never use it with a value that comes from outside.
+ */
+function run(command: string, args: string[], options: { cwd?: string; shell?: boolean } = {}): Promise<number> {
     return new Promise((resolve) => {
-        const child = spawn(command, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
+        const { cwd, shell } = options;
+        const child = shell
+            ? spawn([command, ...args].join(" "), { cwd, stdio: "inherit", shell: true })
+            : spawn(command, args, { cwd, stdio: "inherit" });
         child.on("error", () => resolve(127));
         child.on("close", (code) => resolve(code ?? 1));
     });
@@ -95,7 +102,7 @@ async function add(out: Out, root: string, source: string | undefined, force: bo
     try {
         if (isGitUrl(source)) {
             out.log(`Cloning ${source}…`);
-            if ((await run("git", ["clone", "--depth", "1", source, staging])) !== 0) {
+            if ((await run("git", ["clone", "--depth", "1", "--", source, staging])) !== 0) {
                 out.error("git clone failed (is git installed, and the address right?)");
                 return 1;
             }
@@ -139,13 +146,8 @@ async function add(out: Out, root: string, source: string | undefined, force: bo
                 // No install scripts: they would run the extension's (and its dependencies') code now, before you
                 // have been asked whether to trust it. A dependency that needs a build step is built by hand.
                 out.log("Installing its dependencies (npm install --omit=dev --ignore-scripts)…");
-                if (
-                    (await run(
-                        "npm",
-                        ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
-                        target
-                    )) !== 0
-                ) {
+                const npmArgs = ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"];
+                if ((await run("npm", npmArgs, { cwd: target, shell: process.platform === "win32" })) !== 0) {
                     out.error("npm install failed: the extension may not load. Run it again in " + target);
                 }
             }
@@ -264,9 +266,18 @@ async function scaffold(out: Out, name: string | undefined, folder: string | und
         out.error(`${target} already holds an extension`);
         return 1;
     }
+    const files = Object.entries(scaffoldFiles(name));
+    const taken: string[] = [];
+    for (const [file] of files) {
+        if (await exists(path.join(target, file))) taken.push(file);
+    }
+    if (taken.length > 0) {
+        out.error(`${target} already has ${taken.join(", ")}: nothing was written. Choose another folder.`);
+        return 1;
+    }
     await fs.mkdir(target, { recursive: true });
-    for (const [file, content] of Object.entries(scaffoldFiles(name))) {
-        await fs.writeFile(path.join(target, file), content, "utf-8");
+    for (const [file, content] of files) {
+        await fs.writeFile(path.join(target, file), content, { encoding: "utf-8", flag: "wx" });
     }
     out.log(`Created ${target}.`);
     out.log(`Try it with:  goblin-malin --extension ${path.relative(process.cwd(), target) || "."}`);

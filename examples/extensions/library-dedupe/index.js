@@ -1,5 +1,5 @@
 // @ts-check
-import { findOwned } from "./match.js";
+import { findOwned, libraryFiles } from "./match.js";
 
 /**
  * Library dedupe: removes from the list the tracks already in a music folder of yours.
@@ -20,9 +20,18 @@ export default function activate(goblin) {
 
     /** @param {string} folder @param {AbortSignal} [signal] */
     const scan = async (folder, signal) => {
-        const files = await goblin.files.scanAudio(folder, {
+        const scanned = await goblin.files.scanAudio(folder, {
             probeDuration: goblin.settings.get("matchDuration") === true,
             signal,
+        });
+        const tracks = /** @type {import("goblin-malin/extension-api").TrackView[]} */ (
+            goblin.tasks.list({ kind: "track" })
+        );
+        const files = libraryFiles(scanned, {
+            folder,
+            tempDir: goblin.paths.tempDir(),
+            downloads: tracks.flatMap((t) => t.downloads.flatMap((d) => (d.path ? [d.path] : []))),
+            saved: tracks.flatMap((t) => (t.savedFile ? [t.savedFile.path] : [])),
         });
         const matches = findOwned(candidates(), files, { useDuration: goblin.settings.get("matchDuration") === true });
         goblin.log.info(

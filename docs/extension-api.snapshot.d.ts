@@ -154,7 +154,7 @@ export interface ExtensionTasks {
     add(
         urls: string[],
         options?: { fetchMetadata?: boolean; download?: boolean; start?: boolean }
-    ): Promise<{ added: string[]; skipped: { url: string; reason: string }[] }>;
+    ): Promise<{ added: string[]; skipped: { url: string; reason: string }[]; notStarted?: string }>;
     remove(ids: string[], options?: { confirm?: boolean; reason?: string }): Promise<string[]>;
     archive(ids: string[]): Promise<number>;
     run(ids: string[]): Promise<string | undefined>;
@@ -218,6 +218,7 @@ export type SpawnOptions = {
     input?: string;
     signal?: AbortSignal;
     timeoutMs?: number;
+    windowsVerbatimArguments?: boolean;
 };
 export type SpawnResult = { code: number | null; signal: string | null; stdout: string; stderr: string };
 export type AudioFileInfo = Readonly<{
@@ -261,7 +262,7 @@ export interface GoblinApi {
         dataDir: string;
         development: boolean;
     }>;
-    readonly paths: Readonly<{ appData: string; outputDir(): string }>;
+    readonly paths: Readonly<{ appData: string; outputDir(): string; tempDir(): string }>;
     readonly log: { debug: LogFn; info: LogFn; warn: LogFn; error: LogFn };
     readonly settings: {
         get<T = unknown>(key: string): T;

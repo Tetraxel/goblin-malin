@@ -14,7 +14,14 @@ import { adoptExtensionSecrets, createGoblinApi, EXTENSION_SECRET_PREFIX, extens
 import { appSecrets } from "#base/appSecrets";
 import { extensionStore, newRecord, type ExtensionRecord } from "./extensionStore";
 import { checkManifest, getExtensionsDir, MANIFEST_FILE } from "./manifest";
-import { ExtensionFolderError, hashFolder, readTrustRecord, writeTrustEntry, type TrustRecord } from "./trust";
+import {
+    ExtensionFolderError,
+    hashFolder,
+    readTrustRecord,
+    SKIPPED_DIRS,
+    writeTrustEntry,
+    type TrustRecord,
+} from "./trust";
 
 /** How long `activate` may take before the extension counts as failed. */
 export const ACTIVATE_TIMEOUT_MS = 5_000;
@@ -124,6 +131,37 @@ async function inspect(folder: string, development: boolean): Promise<ExtensionR
     return record;
 }
 
+/**
+ * One extension per name. A `--extension` folder takes it; among installed copies, one that can be read, in the folder
+ * named after it, comes first (else the first in order). The others are listed as off, under a key of their own.
+ */
+function setAsideCopies(installed: ExtensionRecord[], development: ExtensionRecord[]): void {
+    const rank = (r: ExtensionRecord) => (r.state === "invalid" ? 0 : 2) + (path.basename(r.folder) === r.name ? 1 : 0);
+    const winners = new Map<string, ExtensionRecord>();
+    for (const record of installed) {
+        const current = winners.get(record.name);
+        if (!current || rank(record) > rank(current)) winners.set(record.name, record);
+    }
+    const devNames = new Set(development.map((r) => r.name));
+    const losers = installed.filter((r) => devNames.has(r.name) || winners.get(r.name) !== r);
+    const reasons = losers.map((r) =>
+        devNames.has(r.name)
+            ? "a development copy (--extension) is loaded instead"
+            : `the folder ${winners.get(r.name)!.folder} has the same name: remove one of the two`
+    );
+    const keys = new Set<string>();
+    losers.forEach((record, i) => {
+        record.shadowed = true;
+        if (record.state !== "invalid") {
+            record.state = "off";
+            record.reason = reasons[i];
+        }
+        const first = `${record.name}@installed`;
+        record.name = keys.has(first) ? `${record.name}@${path.basename(record.folder)}` : first;
+        keys.add(record.name);
+    });
+}
+
 function disposeOf(result: ActivateResult): (() => void | Promise<void>) | undefined {
     if (typeof result === "function") return result;
     if (result && typeof result === "object" && typeof result.dispose === "function") return result.dispose;
@@ -148,6 +186,8 @@ export async function activateExtension(record: ExtensionRecord): Promise<boolea
             const [real, root] = await Promise.all([fs.realpath(entry), fs.realpath(record.folder)]);
             if (!real.startsWith(root + path.sep))
                 throw new Error(`its entry file is a link to ${real}, outside its folder`);
+            if (SKIPPED_DIRS.has(path.relative(root, real).split(path.sep)[0].toLowerCase()))
+                throw new Error(`its entry file is a link to ${real}, where changes are not all noticed`);
         }
         // The hash in the URL: files changed since the last import of this run are imported anew, not from Node's cache.
         const url = `${pathToFileURL(entry).href}${record.hash ? `?v=${record.hash.slice(-12)}` : ""}`;
@@ -309,17 +349,10 @@ export async function loadExtensions(opts: LoadOptions = {}): Promise<void> {
         const trust: TrustRecord = await readTrustRecord(opts.trustFile);
         const records: ExtensionRecord[] = [];
         for (const folder of devPaths) records.push(await inspect(folder, true));
-        for (const folder of installed) {
-            const record = await inspect(folder, false);
-            // A folder loaded with --extension takes the name: the installed copy waits for the next normal start.
-            if (records.some((r) => r.name === record.name)) {
-                record.state = "off";
-                record.shadowed = true;
-                record.reason = "a development copy (--extension) is loaded instead";
-                record.name = `${record.name}@installed`;
-            }
-            records.push(record);
-        }
+        const copies: ExtensionRecord[] = [];
+        for (const folder of installed) copies.push(await inspect(folder, false));
+        setAsideCopies(copies, records);
+        records.push(...copies);
 
         // One by one, each on its own: whatever goes wrong with an extension (a link out of its folder, a file that
         // cannot be read) is that extension's failure, never the others'.

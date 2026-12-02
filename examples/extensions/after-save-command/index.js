@@ -28,11 +28,12 @@ export default function activate(goblin) {
                 isrc: track.isrc ?? "",
                 format,
             });
-            const { command, args } = shellFor(line);
+            const { command, args, options } = shellFor(line);
             const timeoutMs =
                 TIMEOUTS[/** @type {keyof typeof TIMEOUTS} */ (goblin.settings.get("timeout"))] ?? 120_000;
             goblin.log.info(`Running: ${line}`);
             const result = await goblin.spawn(command, args, {
+                ...options,
                 input: JSON.stringify({ event: "track.saved", path: file, format, track }),
                 signal,
                 timeoutMs,

@@ -26,6 +26,7 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **Stop** now also ends an album or playlist whose track list is being fetched by hand, and the tracks an album brings while another run is going on join that run instead of staying pending.
 - A key pressed the moment the import dialog appeared (`↓`, `Enter`) could be lost: the dialog now takes the keyboard before it is drawn.
 - Settings → Shortcuts: a shortcut you rebind shows its new key at once, instead of the old one until you saved.
 - Selecting text with the mouse from the first row of a panel no longer copies the top border and title of the box beside it (e.g. the source list's first row and "Compiled Metadata").

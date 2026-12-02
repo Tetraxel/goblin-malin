@@ -78,6 +78,10 @@ export function checkManifest(raw: unknown, folder: string): ManifestCheck {
     const resolved = path.resolve(folder, entry);
     const root = path.resolve(folder) + path.sep;
     if (!resolved.startsWith(root)) return { ok: false, error: `"entry" must be inside the extension's folder` };
+    const top = path.relative(path.resolve(folder), resolved).split(path.sep)[0].toLowerCase();
+    if (top === "node_modules" || top === ".git") {
+        return { ok: false, error: `"entry" cannot be in ${top}/: changes there are not all noticed` };
+    }
     for (const field of ["displayName", "description", "author", "homepage"] as const) {
         if (m[field] !== undefined && typeof m[field] !== "string")
             return { ok: false, error: `"${field}" must be text` };

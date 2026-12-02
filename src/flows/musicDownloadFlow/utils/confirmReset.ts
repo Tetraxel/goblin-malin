@@ -19,13 +19,14 @@ export function restartLosesWork(task: DownloadTask): boolean {
 /**
  * Asks before restarting tracks that have work on them. Resolves true when every track may go on: nothing to lose,
  * or the user said yes. `null` (dismissed, nobody to ask) is a no, so a slip never erases anything.
+ * `askedBy` is a sentence saying who asks, when it is not the user's own key press (an extension).
  */
-export async function confirmRestartTracks(tasks: DownloadTask[]): Promise<boolean> {
+export async function confirmRestartTracks(tasks: DownloadTask[], askedBy?: string): Promise<boolean> {
     const atRisk = tasks.filter(restartLosesWork).length;
     if (atRisk === 0) return true;
     const answer = await dialogBridge.confirm({
         title: atRisk === 1 ? "Restart this track?" : `Restart ${atRisk} tracks?`,
-        message: TRACK_RESET_NOTE,
+        message: askedBy ? `${askedBy}\n\n${TRACK_RESET_NOTE}` : TRACK_RESET_NOTE,
         // The safe button first: it is where the cursor starts.
         choices: [
             { label: "Cancel", tone: "primary" },

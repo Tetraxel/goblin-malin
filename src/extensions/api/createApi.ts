@@ -24,10 +24,12 @@ import {
     stemServiceRegistry,
 } from "#flows/musicDownloadFlow/registries";
 import { getMusicSettings } from "#flows/musicDownloadFlow/settings";
+import { getTempDownloadDir } from "#flows/musicDownloadFlow/saveSettings";
 import { musicEvents, watchCollectionsDone, wireAppReadyEvent } from "#flows/musicDownloadFlow/appEvents";
 import { extensionStore, type ExtensionRecord } from "../extensionStore";
 import { checkSettingsSchema, getExtensionDataDir } from "../manifest";
 import { createTasksApi } from "./tasksApi";
+import { guardLinkStatics } from "./guardLinkStatics";
 import { spawnForExtension } from "./processApi";
 import { listAudioFiles, readAudioFile, scanAudioFolder } from "./filesApi";
 import { askClaude } from "./claudeApi";
@@ -119,18 +121,38 @@ export function createGoblinApi(record: ExtensionRecord): GoblinApi {
     // ── storage ──
     const storageFile = path.join(dataDir, "storage.json");
     let storageCache: Record<string, unknown> | undefined;
+    let storageLoad: Promise<Record<string, unknown>> | undefined;
     let storageWrite: Promise<void> = Promise.resolve();
-    const loadStorage = async (): Promise<Record<string, unknown>> => {
-        if (storageCache) return storageCache;
+    // What cannot be read is never written over: a missing file is an empty storage, a damaged one is set aside, and
+    // any other failure is the caller's (and the next call tries again).
+    const readStorage = async (): Promise<Record<string, unknown>> => {
+        let text: string;
         try {
-            const raw = JSON.parse(await fs.readFile(storageFile, "utf-8")) as unknown;
-            storageCache =
-                raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-        } catch {
-            storageCache = {};
+            text = await fs.readFile(storageFile, "utf-8");
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+            throw error;
         }
-        return storageCache;
+        try {
+            const raw = JSON.parse(text) as unknown;
+            if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
+        } catch {
+            /* set aside below */
+        }
+        const aside = `${storageFile}.broken-${Date.now()}`;
+        await fs.rename(storageFile, aside);
+        log.warn(`Its storage is damaged: kept as ${aside}, starting empty`);
+        return {};
     };
+    // One read, shared by every call that comes before it ended: they all change the same object.
+    const loadStorage = (): Promise<Record<string, unknown>> =>
+        (storageLoad ??= readStorage().then(
+            (data) => (storageCache = data),
+            (error: unknown) => {
+                storageLoad = undefined;
+                throw error;
+            }
+        ));
     const saveStorage = (): Promise<void> => {
         storageWrite = storageWrite.then(async () => {
             await fs.mkdir(dataDir, { recursive: true });
@@ -159,6 +181,7 @@ export function createGoblinApi(record: ExtensionRecord): GoblinApi {
                 );
             }
             const key = `${name}.${localKey}`;
+            guardLinkStatics(providerClass, (message) => log.error(`Provider ${key}: ${message}`));
             (registry as unknown as ServiceRegistry).register(key, providerClass as never);
             const wizard = (providerClass as { setupWizard?: Parameters<typeof wizardEnvKeys>[0] }).setupWizard;
             if (wizard) appSecrets.adopt(wizardEnvKeys(wizard));
@@ -182,6 +205,7 @@ export function createGoblinApi(record: ExtensionRecord): GoblinApi {
         paths: Object.freeze({
             appData: getAppDataDir(),
             outputDir: () => getMusicSettings().download.outputDir,
+            tempDir: () => getTempDownloadDir(),
         }),
         log,
 
@@ -295,7 +319,7 @@ export function createGoblinApi(record: ExtensionRecord): GoblinApi {
             },
         },
 
-        tasks: createTasksApi(record.displayName),
+        tasks: createTasksApi(name, record.displayName),
 
         on: (event, handler, options) => {
             if (event === "collection.done") watchCollectionsDone();

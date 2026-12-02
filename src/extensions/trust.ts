@@ -14,7 +14,7 @@ export type TrustEntry = { answer: TrustAnswer; hash: string; at: string };
 export type TrustRecord = Record<string, TrustEntry>;
 
 /** Folders whose files are not hashed one by one (see `nodeModulesDigest`). */
-const SKIPPED_DIRS = new Set(["node_modules", ".git"]);
+export const SKIPPED_DIRS = new Set(["node_modules", ".git"]);
 /** A file bigger than this is hashed by its size and date only (a model, a big asset): reading it at every start would be slow. */
 const FULL_HASH_MAX_BYTES = 8 * 1024 * 1024;
 
@@ -65,8 +65,8 @@ async function nodeModulesDigest(
 }
 
 /**
- * A hash of every file of the folder (their relative paths and contents), `node_modules/` by package (see
- * {@link nodeModulesDigest}), without `.git/`. A symbolic link is hashed by where it points, and one that leaves the
+ * A hash of every file of the folder (their relative paths and contents), its own `node_modules/` by package (see
+ * {@link nodeModulesDigest}), without its own `.git/`. A symbolic link is hashed by where it points, and one that leaves the
  * folder is refused ({@link ExtensionFolderError}): its target could change without any file of the folder changing,
  * and new code would load with no new question. Asynchronous: no synchronous file system call at start-up.
  */
@@ -91,7 +91,8 @@ export async function hashFolder(folder: string): Promise<string> {
                     links.push(`${relative}->${path.relative(root, target).split(path.sep).join("/")}`);
                 }
             } else if (entry.isDirectory()) {
-                if (!SKIPPED_DIRS.has(entry.name)) await walk(full);
+                // Only the folder's own: a `node_modules` or `.git` deeper down is read like any other folder.
+                if (dir !== folder || !SKIPPED_DIRS.has(entry.name)) await walk(full);
             } else if (entry.isFile()) {
                 files.push(full);
             }

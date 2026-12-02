@@ -122,11 +122,11 @@ function countChildren(
     return { saved, failed, total };
 }
 
-/** `app.ready`, once the UI is up (wired once, the first time someone listens). */
+/** `app.ready`, once the UI is up (wired once, the first time someone listens). Later listeners hear it too. */
 export function wireAppReadyEvent(): void {
     if (appReadyWired) return;
     appReadyWired = true;
-    appReady.whenReady(() => musicEvents.emit("app.ready", {}));
+    appReady.whenReady(() => musicEvents.emitLasting("app.ready", {}));
 }
 
 /** Tests. */

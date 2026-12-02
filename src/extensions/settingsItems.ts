@@ -58,9 +58,13 @@ export function describeState(record: ExtensionRecord): string {
     }
 }
 
-/** What the switch shows: the answer given this run, else whether it is loaded. */
+/**
+ * What the switch shows: the answer given this run, else whether its code runs at each start. A failed one does
+ * (its folder was hashed, so it was allowed and activated), and must be shown on so that it can be switched off.
+ */
 function isOn(record: ExtensionRecord): boolean {
-    return record.wantedOn ?? (record.state === "loaded" || record.state === "loading");
+    if (record.wantedOn !== undefined) return record.wantedOn;
+    return record.state === "loaded" || record.state === "loading" || (record.state === "failed" && !!record.hash);
 }
 
 /** What each extension's `settingsStatus` answers, read in the background when Settings opens. */

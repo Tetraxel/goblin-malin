@@ -50,6 +50,8 @@ export class AppEventBus<TEvents extends { [K in keyof TEvents]: unknown }> {
     private chains = new Map<string, Promise<void>>();
     /** Every handler still running: `drain` waits for them. */
     private running = new Set<Promise<void>>();
+    /** Events that stay true once emitted ({@link emitLasting}): a handler added later is told too. */
+    private lasting = new Map<keyof TEvents, unknown>();
     private reportError: EventErrorReporter = () => {};
 
     constructor(private readonly options: { abortGraceMs?: number } = {}) {}
@@ -71,6 +73,7 @@ export class AppEventBus<TEvents extends { [K in keyof TEvents]: unknown }> {
         );
         const entry: Entry = { handler: handler as EventHandler<unknown>, owner: options.owner ?? "app", timeoutMs };
         this.handlers.set(name, [...(this.handlers.get(name) ?? []), entry]);
+        if (this.lasting.has(name)) void this.schedule(entry, String(name), this.lasting.get(name), undefined);
         return () => {
             const left = (this.handlers.get(name) ?? []).filter((e) => e !== entry);
             if (left.length > 0) this.handlers.set(name, left);
@@ -89,6 +92,15 @@ export class AppEventBus<TEvents extends { [K in keyof TEvents]: unknown }> {
      */
     emit<K extends keyof TEvents>(name: K, payload: TEvents[K] | (() => TEvents[K]), key?: string): void {
         void this.dispatch(name, payload, key);
+    }
+
+    /**
+     * Like `emit`, for something that stays true afterwards ("the app is ready"): every handler hears it once,
+     * including those added after it was emitted.
+     */
+    emitLasting<K extends keyof TEvents>(name: K, payload: TEvents[K]): void {
+        this.lasting.set(name, payload);
+        void this.dispatch(name, payload, undefined);
     }
 
     /**
@@ -125,6 +137,7 @@ export class AppEventBus<TEvents extends { [K in keyof TEvents]: unknown }> {
     clear(): void {
         this.handlers.clear();
         this.chains.clear();
+        this.lasting.clear();
     }
 
     private dispatch<K extends keyof TEvents>(

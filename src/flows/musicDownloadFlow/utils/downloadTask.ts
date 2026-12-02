@@ -55,6 +55,7 @@ import { acquireDestinationLock, writeViaStaging } from "./writeViaStaging";
 import { pickAutoSelectedIndex } from "./sourceSelection";
 import { computeTaskRevision, downloadSourceIds } from "./taskRevision";
 import { OverrideValidationError, checkOverrideChange } from "./overrideValidation";
+import { cleanOutputDir, cleanOutputFilename } from "./cleanOutputDir";
 import { maxDownloadsPerProvider, parseDownloadStrategy, stopsAtFirstDownload } from "./downloadStrategy";
 import { type MetadataService } from "../metadataService";
 import { type DiscoveryMetadataService } from "../discoveryMetadataService";
@@ -1396,7 +1397,7 @@ export class DownloadTask extends Task<TrackDownloadTask> {
      * stored, fetched, and shown as a favorited "[USER]" result of that platform. Links no service can read are
      * reported back, not stored.
      */
-    async addUserSources(urls: string[], options?: WriteOptions): Promise<AddUserSourcesResult> {
+    async addUserSources(urls: string[], options?: WriteOptions & { addedBy?: string }): Promise<AddUserSourcesResult> {
         this.assertWritable(options);
         const added: UserSource[] = [];
         const skipped: { url: string; reason: string }[] = [];
@@ -1435,9 +1436,15 @@ export class DownloadTask extends Task<TrackDownloadTask> {
             }
             const current = this.getAttributes()?.userSources ?? [];
             let entry = current.find((s) => s.uri === uri);
+            const addedBy = options?.addedBy;
             if (!entry) {
-                entry = { url, uri, addedAt: new Date().toISOString() };
+                entry = { url, uri, addedAt: new Date().toISOString(), ...(addedBy ? { addedBy } : {}) };
                 this.updateAttributes({ userSources: [...current, entry] });
+            } else if (!addedBy && entry.addedBy) {
+                // An extension's link that the user adds too is the user's from then on.
+                const own: UserSource = { url: entry.url, uri: entry.uri, addedAt: entry.addedAt };
+                this.updateAttributes({ userSources: current.map((s) => (s === entry ? own : s)) });
+                entry = own;
             }
             added.push(entry);
         }
@@ -2235,6 +2242,33 @@ export class DownloadTask extends Task<TrackDownloadTask> {
     /** Sets the folder this track is saved to; `undefined` goes back to the folder from Settings. */
     setOutputDir(dir: string | undefined): void {
         this.updateAttributes({ outputDirOverride: dir });
+    }
+
+    /**
+     * Sets the folder and / or file name from text nothing has cleaned yet (an extension's): checked as the panel
+     * cleans what is typed, and refused when nothing usable is left. `null` goes back to the Settings' own, an absent
+     * field is left alone, and a refused value changes neither.
+     */
+    setOutput(change: { dir?: string | null; fileName?: string | null }, options?: WriteOptions): void {
+        this.assertWritable(options);
+        const next: Partial<TrackDownloadTask> = {};
+        if (change.dir !== undefined) {
+            const dir = change.dir === null ? undefined : cleanOutputDir(String(change.dir));
+            if (dir === null) throw new OverrideValidationError("The output folder must be an absolute path");
+            next.outputDirOverride = dir;
+        }
+        if (change.fileName !== undefined) {
+            let name: string | undefined;
+            if (change.fileName !== null) {
+                const raw = String(change.fileName);
+                if (/[\\/]/.test(raw)) throw new OverrideValidationError("The file name cannot hold a folder");
+                const cleaned = cleanOutputFilename(raw);
+                if (!cleaned) throw new OverrideValidationError("The file name is empty once cleaned");
+                name = cleaned;
+            }
+            next.outputFilenameOverride = name;
+        }
+        this.updateAttributes(next);
     }
 
     /** Sets the name this track is saved as (already cleaned); `undefined` goes back to "Artist - Title". */
