@@ -30,6 +30,7 @@ const NO_IMPORT_PASTE_WINDOWS: ReadonlySet<FocusableWindow> = new Set([
     "matrixDialog",
     "tempCleanupModal",
     "actionsMenu",
+    "volumeMenu",
 ]);
 
 /**

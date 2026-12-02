@@ -28,6 +28,9 @@ export class TaskOrchestrator {
     private processing: boolean = false;
     private stopping: boolean = false;
     private abortController?: AbortController;
+    // The batch being pumped. `only` limits it to some ids; `held` are the ones stopped on their own, which it leaves
+    // alone; `pump` is called after either changes.
+    private batch?: { only?: Set<string>; held: Set<string>; signal: AbortSignal; pump: () => void };
 
     private constructor() {
         this.logger = globalLogger.createChild({ service: "TaskOrchestrator" });
@@ -99,7 +102,10 @@ export class TaskOrchestrator {
             }
         }
         this.tasks = this.tasks.filter((t) => !idSet.has(t.getId()));
-        for (const id of ids) this.tasksById.delete(id);
+        for (const id of ids) {
+            this.tasksById.delete(id);
+            this.batch?.held.delete(id);
+        }
         this.notifySubscribers();
     }
 
@@ -170,10 +176,11 @@ export class TaskOrchestrator {
         this.abortController = new AbortController();
         const signal = this.abortController.signal;
 
-        const candidates = (): Task[] => {
-            const all = this.getTasksCandidates();
-            return filterIds ? all.filter((t) => filterIds.has(t.getId())) : all;
-        };
+        // A copy: {@link join} adds to it, and the caller's set may be live UI state.
+        const only = filterIds && new Set(filterIds);
+        const held = new Set<string>();
+        const candidates = (): Task[] =>
+            this.getTasksCandidates().filter((t) => (!only || only.has(t.getId())) && !held.has(t.getId()));
 
         this.logger.info(`Processing ${candidates().length} tasks`);
         this.notifySubscribers();
@@ -186,6 +193,7 @@ export class TaskOrchestrator {
                 finished = true;
                 this.clearQueuedStatus();
                 this.processing = false;
+                this.batch = undefined;
                 this.stopping = false;
                 this.abortController = undefined;
                 this.notifySubscribers();
@@ -225,8 +233,43 @@ export class TaskOrchestrator {
                 maybeFinish();
             };
 
+            this.batch = { only, held, signal, pump };
             pump();
         });
+    }
+
+    /**
+     * Adds tasks to the batch that is running, which starts them as slots free up. False when there is no batch to
+     * join (none is running, or it is stopping): the caller starts one with {@link processTasks}. Not to be called
+     * from the synchronous part of a task's `start`.
+     */
+    public join(ids: Iterable<string>): boolean {
+        const batch = this.batch;
+        if (!batch || batch.signal.aborted) return false;
+        for (const id of ids) {
+            const task = this.tasksById.get(id);
+            if (!task) continue;
+            batch.held.delete(id);
+            batch.only?.add(id);
+            if (task.isRunnable()) task.getStatus().set({ type: StatusType.Pending, message: "Queued" });
+        }
+        batch.pump();
+        return true;
+    }
+
+    /** Stops these tasks only: what they are running ends, and one still queued is not started by this batch. */
+    public stopTasks(ids: Iterable<string>): void {
+        for (const id of ids) {
+            const task = this.tasksById.get(id);
+            if (!task) continue;
+            // A stopped task is a candidate again: without this the batch would restart it as soon as it ended.
+            this.batch?.held.add(id);
+            if (this.batch && task.isRunnable() && task.getStatus().get().type === StatusType.Pending) {
+                task.getStatus().clear();
+            }
+            task.abortRun();
+        }
+        this.batch?.pump();
     }
 
     public stopProcessing(): void {

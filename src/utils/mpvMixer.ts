@@ -6,6 +6,7 @@ import { registerAgentCleanup } from "#base/agent/cleanup";
 import { killProcessTree } from "./killProcessTree";
 import { ensureMpv } from "./mpv-setup";
 import { createIpcEndpoint } from "./ipcEndpoint";
+import { getPlaybackVolume, subscribeToVolume } from "./volume";
 
 /**
  * Plays several files at once as one mix, each with its own gain (P33's stem player: the track and its stems). One
@@ -46,6 +47,12 @@ export class MpvMixer extends EventEmitter {
         super();
         this.on("error", () => {});
         process.once("exit", () => this.child?.kill());
+        subscribeToVolume(() => void this.applyVolume());
+    }
+
+    /** Does nothing while no mix is connected: a new one is started at the current volume. */
+    private async applyVolume(): Promise<void> {
+        await this.command(["set_property", "volume", getPlaybackVolume()]);
     }
 
     getStatus(): MixerStatus {
@@ -72,6 +79,7 @@ export class MpvMixer extends EventEmitter {
             "--idle=yes",
             // At the end the mix stays loaded (paused on its last frame), so it can be played again or sought back.
             "--keep-open=yes",
+            `--volume=${getPlaybackVolume()}`,
             `--input-ipc-server=${endpoint.arg}`,
             `--start=${(startMs / 1000).toFixed(3)}`,
             ...(paused ? ["--pause"] : []),
@@ -97,6 +105,8 @@ export class MpvMixer extends EventEmitter {
             await this.command(["observe_property", 1, "time-pos"]);
             await this.command(["observe_property", 2, "duration"]);
             await this.command(["observe_property", 3, "pause"]);
+            // It may have changed while this mpv was starting.
+            await this.applyVolume();
         } catch (error) {
             this.emit("error", error);
         }

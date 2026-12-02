@@ -12,7 +12,8 @@ import { dialogBridge } from "#base/bridges/dialogBridge";
 // A tool result larger than this is cut: the model reads it all, and the user's plan pays for every token.
 export const MAX_RESULT_CHARS = 30_000;
 
-const NAME_PATTERN = /^[a-z][a-z0-9_]{1,47}$/;
+export const MAX_TOOL_NAME_LENGTH = 48;
+const NAME_PATTERN = new RegExp(`^[a-z][a-z0-9_]{1,${MAX_TOOL_NAME_LENGTH - 1}}$`);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyTool = AgentToolDefinition<any>;

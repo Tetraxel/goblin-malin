@@ -4,9 +4,11 @@ import { useToolbarButtonMouse } from "./useToolbarButtonMouse";
 import { useTheme } from "#base/themeContext";
 import { useFocusActions } from "#contexts/FocusContext";
 import { useToolbarActionsRef } from "#contexts/ToolbarActionsContext";
+import { updateBadgeText } from "./fitToolbar";
 
-export const UpdateBadge: React.FC<{ version: string; isSelected: boolean; index: number }> = ({
+export const UpdateBadge: React.FC<{ version: string; short: boolean; isSelected: boolean; index: number }> = ({
     version,
+    short,
     isSelected,
     index,
 }) => {
@@ -24,7 +26,7 @@ export const UpdateBadge: React.FC<{ version: string; isSelected: boolean; index
     return (
         <Box ref={boxRef} paddingX={1} backgroundColor={isSelected ? theme.status.success : undefined} flexShrink={0}>
             <Text color={isSelected ? "black" : theme.status.success} bold>
-                Update available v{version}
+                {updateBadgeText(version, short)}
             </Text>
         </Box>
     );

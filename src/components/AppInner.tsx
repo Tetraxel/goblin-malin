@@ -45,6 +45,7 @@ import { useInputDialog } from "./InputDialogModal/useInputDialog";
 import { ClosingModal } from "./ClosingModal/ClosingModal";
 import { TempCleanupModal } from "./TempCleanupModal/TempCleanupModal";
 import { ActionsMenu } from "./ActionsMenu/ActionsMenu";
+import { VolumeMenu } from "./VolumeMenu/VolumeMenu";
 import { useConfirmModal } from "./ConfirmModal/useConfirmModal";
 import { useTheme } from "#base/themeContext";
 import { useQuitShortcut } from "#hooks/useQuitShortcut";
@@ -423,6 +424,8 @@ Check your internet connection, then try again.`,
 
                     {/* A drop-down, not a modal: it hangs under the toolbar's Actions button. */}
                     <ActionsMenu terminalWidth={terminalWidth} terminalHeight={terminalHeight} />
+
+                    <VolumeMenu terminalWidth={terminalWidth} />
 
                     <ClosingModal terminalHeight={terminalHeight} />
 

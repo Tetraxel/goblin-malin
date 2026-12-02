@@ -1,0 +1,61 @@
+{
+    // The toolbar's volume button (♪ 50%) and the slider it drops down (src/components/VolumeMenu): set by drag,
+    // click, wheel and keys, saved to settings.json, and never copying the text a drag passes over.
+    "terminal": { "cols": 128, "rows": 40 },
+    "dataDir": "scripts/tui-test/fixtures/empty",
+    "network": { "mode": "offline" },
+    "steps": [
+        { "type": "stable", "timeout": 20000 },
+        { "type": "waitForContent", "contains": "No task to run", "timeout": 5000 },
+        { "type": "assert", "contains": "♪ 50%" },
+        { "type": "assertNot", "contains": "[M] Mute" },
+
+        // Opened with the mouse, under its button.
+        { "type": "click", "text": "♪" },
+        { "type": "waitForContent", "contains": "[M] Mute", "timeout": 3000 },
+        { "type": "assert", "contains": "♪ ━━━━━━━━━━●──────────" },
+        { "type": "snapshot", "name": "menu" },
+
+        // A drag past the end gives 100 %, and selects nothing on the way.
+        { "type": "drag", "from": { "text": "●" }, "to": { "col": 128, "row": 9 } },
+        { "type": "waitForContent", "contains": "♪ 100%", "timeout": 3000 },
+        { "type": "assertLog", "contains": "to the clipboard", "count": 0 },
+
+        // Keys: ← is a step of 5 %, M mutes and unmutes.
+        { "type": "key", "key": "←" },
+        { "type": "waitForContent", "contains": "♪ 95%", "timeout": 3000 },
+        { "type": "key", "key": "m" },
+        { "type": "waitForContent", "contains": "♪ mute", "timeout": 3000 },
+        { "type": "key", "key": "m" },
+        { "type": "waitForContent", "contains": "♪ 95%", "timeout": 3000 },
+
+        // The wheel over the slider.
+        { "type": "wheel", "direction": "down", "count": 3, "text": "●" },
+        { "type": "waitForContent", "contains": "♪ 80%", "timeout": 3000 },
+        { "type": "assertJson", "file": "settings.json", "path": "general.volume", "equals": 80 },
+
+        // Esc closes it and leaves the keyboard on the button: Enter opens it again. A click elsewhere closes it too.
+        { "type": "key", "key": "Esc" },
+        { "type": "waitForGone", "contains": "[M] Mute", "timeout": 3000 },
+        { "type": "key", "key": "Enter" },
+        { "type": "waitForContent", "contains": "[M] Mute", "timeout": 3000 },
+        { "type": "click", "col": 5, "row": 20 },
+        { "type": "waitForGone", "contains": "[M] Mute", "timeout": 3000 },
+        { "type": "assert", "contains": "♪ 80%" },
+
+        // Settings opened right after a change, saved once the volume's delayed save would have run, keeps the new
+        // volume: closing the menu had saved it already.
+        { "type": "click", "text": "♪" },
+        { "type": "waitForContent", "contains": "[M] Mute", "timeout": 3000 },
+        { "type": "key", "key": "←" },
+        { "type": "key", "key": "Esc" },
+        { "type": "click", "text": "Settings" },
+        { "type": "waitForContent", "contains": "Save & Exit", "timeout": 3000 },
+        { "type": "wait", "ms": 900 },
+        { "type": "key", "key": "Ctrl+S" },
+        { "type": "waitForGone", "contains": "Save & Exit", "timeout": 3000 },
+        { "type": "assert", "contains": "♪ 75%" },
+        { "type": "assertJson", "file": "settings.json", "path": "general.volume", "equals": 75 },
+        { "type": "assertNoErrors" }
+    ]
+}

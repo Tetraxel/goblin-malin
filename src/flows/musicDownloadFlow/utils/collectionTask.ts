@@ -7,13 +7,14 @@ import { CollectionAccessError } from "#base/collectionAccessError";
 import { collectionHintBridge } from "#base/bridges/collectionHintBridge";
 import { SettingsStore } from "#settings/settingsStore";
 import { SafeAction } from "#utils/decorators";
-import { throwIfAborted } from "#utils/errors";
+import { throwIfAborted, untilAborted } from "#utils/errors";
 import { type CollectionDownloadTask } from "../types";
 import { metadataServiceRegistry } from "../registries";
 import { getMusicSettings } from "../settings";
 import { metadataLimiter } from "./stageLimiters";
 import { buildTrackTask } from "./buildTrackTask";
 import { taskIdFromUrl } from "./taskId";
+import { emitTasksAdded } from "../appEvents";
 
 // Tasks already warned this launch, so a live-refreshing playlist doesn't re-open the dialog every tick.
 const hintShownFor = new Set<string>();
@@ -31,6 +32,8 @@ export class CollectionTask extends Task<CollectionDownloadTask> {
     // reliable "already fetching" signal here. Used to make the live-refresh
     // scheduler's tick a safe no-op against a concurrent manual fetch.
     private fetching = false;
+    // One per fetch going on, so that "Stop" reaches it however it was started (see {@link abortRun}).
+    private ownRuns = new Set<AbortController>();
 
     constructor({
         id,
@@ -59,6 +62,23 @@ export class CollectionTask extends Task<CollectionDownloadTask> {
     public override isRunnable(): boolean {
         const state = this.getAttributes()?.state;
         return super.isRunnable() && (state === "pending" || state === "stopped");
+    }
+
+    public override abortRun(): void {
+        for (const run of [...this.ownRuns]) run.abort();
+    }
+
+    /** A fetch whose signal aborts when `external` does, or when {@link abortRun} is called. */
+    private async fetchStoppable(external?: AbortSignal): Promise<void> {
+        const own = new AbortController();
+        this.ownRuns.add(own);
+        try {
+            const signal = external ? AbortSignal.any([external, own.signal]) : own.signal;
+            throwIfAborted(signal);
+            await this.fetchAndSpawn(signal);
+        } finally {
+            this.ownRuns.delete(own);
+        }
     }
 
     public override getLogLabel(): string | undefined {
@@ -118,8 +138,7 @@ export class CollectionTask extends Task<CollectionDownloadTask> {
         this.updateAttributes({ state: "running", error: undefined });
 
         try {
-            throwIfAborted(signal);
-            await this.fetchAndSpawn(signal);
+            await this.fetchStoppable(signal);
             this.updateAttributes({ state: "finished" });
             this.status.set({ type: StatusType.Success, message: this.summaryMessage() });
         } catch (error) {
@@ -173,10 +192,15 @@ export class CollectionTask extends Task<CollectionDownloadTask> {
     async refetch(signal?: AbortSignal): Promise<void> {
         if (this.fetching || this.isGroup()) return;
         try {
-            await this.fetchAndSpawn(signal);
+            await this.fetchStoppable(signal);
             this.updateAttributes({ state: "finished", error: undefined });
             this.status.set({ type: StatusType.Success, message: this.summaryMessage() });
         } catch (error) {
+            // Stopped on purpose: not a failed attempt, and nothing to report.
+            if ((error as Error).name === "AbortError") {
+                this.status.set({ type: StatusType.Skipped, message: "Stopped" });
+                return;
+            }
             const message = error instanceof Error ? error.message : String(error);
             const live = this.getAttributes()?.live;
             // Record the failed attempt so the live-refresh scheduler backs off instead of retrying every tick.
@@ -253,7 +277,10 @@ export class CollectionTask extends Task<CollectionDownloadTask> {
             });
 
             throwIfAborted(signal);
-            const expansion = await metadataLimiter.run(() => expand(url, this.logger, this));
+            const expansion = await untilAborted(
+                metadataLimiter.run(() => expand(url, this.logger, this)),
+                signal
+            );
             throwIfAborted(signal);
 
             const { defaultMaxTracks } = getMusicSettings().collections;
@@ -289,12 +316,14 @@ export class CollectionTask extends Task<CollectionDownloadTask> {
             }
             if (newChildren.length > 0) {
                 orchestrator.addTasks(newChildren);
+                emitTasksAdded(newChildIds);
                 // Auto-imported tracks start working right away rather than sitting
-                // pending until a manual Run All. Filtered to just the new ids so this
-                // doesn't touch unrelated pending tasks; if a broader run is already in
-                // progress this is a harmless no-op — that pump already re-scans
-                // candidates (now including these) after every task it settles.
-                orchestrator.processTasks(new Set(newChildIds)).catch(() => {});
+                // pending until a manual Run All. They join the batch that is running
+                // (which may be limited to some ids), else make one of their own, so
+                // this never touches unrelated pending tasks.
+                if (!orchestrator.join(newChildIds)) {
+                    orchestrator.processTasks(new Set(newChildIds)).catch(() => {});
+                }
             }
 
             // The list as it is now, not as it was before the await: the user may have moved tracks of this
